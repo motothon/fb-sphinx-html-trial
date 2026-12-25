@@ -37,6 +37,7 @@ def test_js_index_text(app: SphinxTestApp) -> None:
         '.. js:class:: Cls()\n'
         '.. js:data:: d\n'
         '.. js:attribute:: Cls.a\n'
+        '.. js:attribute:: a\n'
     )
     doctree = restructuredtext.parse(app, text)
     entries = [
@@ -49,6 +50,7 @@ def test_js_index_text(app: SphinxTestApp) -> None:
         'Cls() (class)',
         'd (global variable or constant)',
         'Cls.a (Cls attribute)',
+        'a (global variable or constant)',
     ]
 
 

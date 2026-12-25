@@ -168,10 +168,10 @@ class JSObject(ObjectDescription[tuple[str, str]]):
             return _('%s() (%s method)') % (name, obj)
         elif self.objtype == 'class':
             return _('%s() (class)') % name
-        elif self.objtype == 'data':
-            return _('%s (global variable or constant)') % name
-        elif self.objtype == 'attribute':
+        elif self.objtype == 'attribute' and obj:
             return _('%s (%s attribute)') % (name, obj)
+        elif self.objtype in {'data', 'attribute'}:
+            return _('%s (global variable or constant)') % name
         return ''
 
     def before_content(self) -> None:
