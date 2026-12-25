@@ -98,33 +98,34 @@ def signature_from_ast(
         return Signature(params)
 
 
+def get_type_comment(obj: Any, bound_method: bool = False) -> Signature | None:
+    """Get type_comment'ed FunctionDef object from living object.
 
+    This tries to parse original code for living object and returns
+    Signature for given *obj*, or None if there is no (valid) type_comment.
+    """
+    try:
+        source = getsource(obj)
+        if source.startswith((' ', '\t')):
+            # subject is placed inside class or block.  To read its docstring,
+            # this adds if-block before the declaration.
+            module = ast.parse('if True:\n' + source, type_comments=True)
+            subject = cast('ast.FunctionDef', module.body[0].body[0])  # type: ignore[attr-defined]
+        else:
+            module = ast.parse(source, type_comments=True)
+            subject = cast('ast.FunctionDef', module.body[0])
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        type_comment = getattr(subject, 'type_comment', None)
+        if not type_comment:
+            return None
+        function = ast.parse(type_comment, mode='func_type', type_comments=True)
+        return signature_from_ast(subject, bound_method, function)  # type: ignore[arg-type]
+    except (OSError, TypeError):  # failed to load source code
+        return None
+    except SyntaxError:  # failed to parse type_comments
+        return None
+    except IndexError:  # type_comments having too few arguments
+        return None
 
 
 def update_annotations_using_type_comments(

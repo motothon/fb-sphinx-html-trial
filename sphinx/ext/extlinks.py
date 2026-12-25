@@ -28,7 +28,7 @@ import sphinx
 from sphinx.locale import __
 from sphinx.transforms.post_transforms import SphinxPostTransform
 from sphinx.util import logging, rst
-
+from sphinx.util.nodes import split_explicit_title
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -51,12 +51,12 @@ class ExternalLinksChecker(SphinxPostTransform):
 
     default_priority = 500
 
+    def run(self, **kwargs: Any) -> None:
+        if not self.config.extlinks_detect_hardcoded_links:
+            return
 
-
-
-
-
-
+        for refnode in self.document.findall(nodes.reference):
+            self.check_uri(refnode)
 
     def check_uri(self, refnode: nodes.reference) -> None:
         """If the URI in ``refnode`` has a replacement in ``extlinks``,

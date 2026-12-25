@@ -92,9 +92,9 @@ class _ModuleProperties(_ItemProperties):
     file_path: Path | None
     all: Sequence[str] | None
 
-
-
-
+    @property
+    def name(self) -> str:
+        return self.module_name.rpartition('.')[2]
 
     @property
     def object_name(self) -> str:

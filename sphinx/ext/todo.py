@@ -20,7 +20,7 @@ from sphinx.domains import Domain
 from sphinx.errors import NoUri
 from sphinx.locale import _, __
 from sphinx.util import logging, texescape
-from sphinx.util.docutils import SphinxDirective
+from sphinx.util.docutils import SphinxDirective, new_document
 
 if TYPE_CHECKING:
     from collections.abc import Set
@@ -70,29 +70,29 @@ class TodoDomain(Domain):
     name = 'todo'
     label = 'todo'
 
+    @property
+    def todos(self) -> dict[str, list[todo_node]]:
+        return self.data.setdefault('todos', {})  # docname -> list of todos
 
-
-
-
-
-
+    def clear_doc(self, docname: str) -> None:
+        self.todos.pop(docname, None)
 
     def merge_domaindata(self, docnames: Set[str], otherdata: dict[str, Any]) -> None:
         for docname in docnames:
             self.todos[docname] = otherdata['todos'][docname]
 
+    def process_doc(
+        self, env: BuildEnvironment, docname: str, document: nodes.document
+    ) -> None:
+        todos = self.todos.setdefault(docname, [])
+        for todo in document.findall(todo_node):
+            env.events.emit('todo-defined', todo)
+            todos.append(todo)
 
-
-
-
-
-
-
-
-
-
-
-
+            if env.config.todo_emit_warnings:
+                logger.warning(
+                    __('TODO entry found: %s'), todo[1].astext(), location=todo
+                )
 
 
 class TodoList(SphinxDirective):
@@ -104,48 +104,52 @@ class TodoList(SphinxDirective):
     final_argument_whitespace = False
     option_spec: ClassVar[OptionSpec] = {}
 
-
-
-
-
+    def run(self) -> list[Node]:
+        # Simply insert an empty todolist node which will be replaced later
+        # when TodoListProcessor is called
+        return [todolist('')]
 
 
 class TodoListProcessor:
+    def __init__(self, app: Sphinx, doctree: nodes.document, docname: str) -> None:
+        self.builder = app.builder
+        self.config = app.config
+        self.env = app.env
+        self.domain = app.env.domains['todo']
+        self.document = new_document('')
 
+        self.process(doctree, docname)
 
+    def process(self, doctree: nodes.document, docname: str) -> None:
+        """Replace the todolist nodes in *doctree* with the collected todos."""
+        all_todos: list[todo_node] = functools.reduce(
+            operator.iadd, self.domain.todos.values(), []
+        )
+        for node in list(doctree.findall(todolist)):
+            if not self.config.todo_include_todos:
+                node.parent.remove(node)
+                continue
 
+            content: list[Element] = []
+            if node.get('ids'):
+                # keep the placeholder's IDs available as a link target
+                content.append(nodes.target())
 
+            for todo in all_todos:
+                # Create a copy of the todo node
+                new_todo = todo.deepcopy()
+                new_todo['ids'].clear()
 
+                self.resolve_reference(new_todo, docname)
+                content.append(new_todo)
 
+                todo_ref = self.create_todo_reference(todo, docname)
+                content.append(todo_ref)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+            if content:
+                node.replace_self(content)
+            else:
+                node.parent.remove(node)
 
     def create_todo_reference(self, todo: todo_node, docname: str) -> nodes.paragraph:
         if self.config.todo_link_only:

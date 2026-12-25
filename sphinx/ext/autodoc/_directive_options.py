@@ -72,8 +72,8 @@ class _AutoDocumenterOptions:
 
     noindex: Literal[True] | None = None
 
-
-
+    def __init__(self, **kwargs: Any) -> None:
+        vars(self).update(kwargs)
 
     def __repr__(self) -> str:
         args = ', '.join(f'{k}={v!r}' for k, v in vars(self).items())
@@ -85,9 +85,9 @@ class _AutoDocumenterOptions:
     def copy(self) -> Self:
         return self.__class__(**vars(self))
 
-
-
-
+    @classmethod
+    def from_directive_options(cls, opts: Mapping[str, Any], /) -> Self:
+        return cls(**{k.replace('-', '_'): v for k, v in opts.items() if v is not None})
 
 
 def identity(x: Any) -> Any:
@@ -171,8 +171,8 @@ def merge_members_option(options: dict[str, Any]) -> None:
 class Options(dict[str, object]):  # NoQA: FURB189
     """A dict/attribute hybrid that returns None on nonexisting keys."""
 
-
-
+    def __repr__(self) -> str:
+        return f'Options({super().__repr__()})'
 
     def copy(self) -> Options:
         return Options(super().copy())
@@ -184,29 +184,44 @@ class Options(dict[str, object]):  # NoQA: FURB189
             return None
 
 
+def _process_documenter_options(
+    *,
+    option_spec: OptionSpec,
+    default_options: Mapping[str, str | bool | None],
+    options: Mapping[str, str | None],
+) -> Options:
+    """Merge *default_options* into the *options* given to an auto directive,
+    and convert them using *option_spec*.
 
+    :raises KeyError: for unknown options
+    :raises ValueError: for options with an invalid value
+    """
+    merged: dict[str, Any] = dict(options)
+    for name in AUTODOC_DEFAULT_OPTIONS:
+        if name not in option_spec:
+            continue
 
+        # ``:no-<name>:`` disables the default (the value of a flag is None)
+        negated = merged.pop(f'no-{name}', True) is None
+        has_default = name in default_options and not negated
 
+        if name not in merged:
+            if has_default:
+                merged[name] = default_options[name]
+            continue
 
+        value = merged[name]
+        if not isinstance(value, str) or not value.startswith('+'):
+            # options of the directive override the default
+            continue
+        value = value.lstrip('+')
+        if has_default and name in AUTODOC_EXTENDABLE_OPTIONS:
+            default = default_options[name]
+            if isinstance(default, str):
+                value = f'{default},{value}'
+            elif name != 'exclude-members' and (default is None or default is True):
+                # All members are included already
+                value = default
+        merged[name] = value
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    return Options(assemble_option_dict(merged.items(), option_spec))
