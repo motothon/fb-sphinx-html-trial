@@ -6,6 +6,7 @@ import datetime
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
@@ -15,6 +16,8 @@ from sphinx.errors import SphinxError
 from sphinx.util import i18n
 
 if TYPE_CHECKING:
+    from typing import Any
+
     from sphinx.testing.util import SphinxTestApp
 
 
@@ -97,6 +100,55 @@ def test_format_date():
     assert i18n.format_date(format, date=datet, language='en') == 'UTC'
     format = '%z'
     assert i18n.format_date(format, date=datet, language='en') == '+0000'
+
+
+def test_format_date_escapes() -> None:
+    date = datetime.datetime(2016, 2, 7, 5, 11, 17, tzinfo=datetime.UTC)
+    assert i18n.format_date('100%%', date=date, language='en') == '100%'
+    # text next to directives is not interpreted as a Babel pattern
+    formatted = i18n.format_date('day %d of MMM', date=date, language='en')
+    assert formatted == 'day 07 of MMM'
+    assert i18n.format_date('', date=date, language='en') == ''
+
+
+def test_format_date_source_date_epoch(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('SOURCE_DATE_EPOCH', '1439131307')
+    monkeypatch.setenv('TZ', 'Asia/Tokyo')
+    if hasattr(time, 'tzset'):  # not available on Windows
+        time.tzset()
+    try:
+        fmt = '%Y-%m-%d %H:%M:%S'
+        for local_time in (True, False):
+            formatted = i18n.format_date(fmt, language='en', local_time=local_time)
+            assert formatted == '2015-08-09 14:41:47'
+    finally:
+        monkeypatch.undo()
+        if hasattr(time, 'tzset'):
+            time.tzset()
+
+
+def test_format_date_default_is_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv('SOURCE_DATE_EPOCH', raising=False)
+    before = datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%d')
+    formatted = i18n.format_date('%Y-%m-%d', language='en')
+    after = datetime.datetime.now(datetime.UTC).strftime('%Y-%m-%d')
+    assert formatted in {before, after}
+
+
+def test_search_image_for_language(tmp_path: Path) -> None:
+    def relfn2path(filename: str) -> tuple[str, str]:
+        return filename, str(tmp_path / filename)
+
+    env: Any = SimpleNamespace(
+        config=SimpleNamespace(
+            language='xx', figure_language_filename='{root}.{language}{ext}'
+        ),
+        current_document=SimpleNamespace(docname='index'),
+        relfn2path=relfn2path,
+    )
+    assert i18n.search_image_for_language('img.png', env) == 'img.png'
+    (tmp_path / 'img.xx.png').touch()
+    assert i18n.search_image_for_language('img.png', env) == 'img.xx.png'
 
 
 def test_format_date_timezone() -> None:

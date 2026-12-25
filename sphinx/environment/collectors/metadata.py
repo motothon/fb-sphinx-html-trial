@@ -22,15 +22,15 @@ class MetadataCollector(EnvironmentCollector):
     def clear_doc(self, app: Sphinx, env: BuildEnvironment, docname: str) -> None:
         env.metadata.pop(docname, None)
 
-
-
-
-
-
-
-
-
-
+    def merge_other(
+        self,
+        app: Sphinx,
+        env: BuildEnvironment,
+        docnames: Set[str],
+        other: BuildEnvironment,
+    ) -> None:
+        for docname in docnames:
+            env.metadata[docname] = other.metadata[docname]
 
     def process_doc(self, app: Sphinx, doctree: nodes.document) -> None:
         """Process the docinfo part of the doctree as metadata.

@@ -260,8 +260,8 @@ class ASTAttributeList(ASTBaseBase):
     def __add__(self, other: ASTAttributeList) -> ASTAttributeList:
         return ASTAttributeList(self.attrs + other.attrs)
 
-
-
+    def _stringify(self, transform: StringifyTransform) -> str:
+        return ' '.join(map(transform, self.attrs))
 
     def describe_signature(self, signode: TextElement) -> None:
         if len(self.attrs) == 0:

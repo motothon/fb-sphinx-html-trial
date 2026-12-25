@@ -24,16 +24,16 @@ class TitleCollector(EnvironmentCollector):
         env.titles.pop(docname, None)
         env.longtitles.pop(docname, None)
 
-
-
-
-
-
-
-
-
-
-
+    def merge_other(
+        self,
+        app: Sphinx,
+        env: BuildEnvironment,
+        docnames: Set[str],
+        other: BuildEnvironment,
+    ) -> None:
+        for docname in docnames:
+            env.titles[docname] = other.titles[docname]
+            env.longtitles[docname] = other.longtitles[docname]
 
     def process_doc(self, app: Sphinx, doctree: nodes.document) -> None:
         """Add a title node to the document (just copy the first section title),

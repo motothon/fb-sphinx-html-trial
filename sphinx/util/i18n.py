@@ -217,126 +217,118 @@ date_format_mappings = {
 date_format_re = re.compile('(%s)' % '|'.join(date_format_mappings))
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def babel_format_date(
+    date: datetime | dt.date,
+    format: str,
+    locale: str,
+    formatter: Formatter = babel.dates.format_date,
+) -> str:
+    # Time-related formats are only available for datetime objects.
+    if not hasattr(date, 'tzinfo'):
+        formatter = babel.dates.format_date
+
+    if not locale:
+        # Babel does not accept an empty locale
+        # (or would fall back to the ``LC_TIME`` environment variable).
+        locale = 'en'
+
+    try:
+        return formatter(date, format, locale=locale)  # type: ignore[arg-type]
+    except (ValueError, babel.core.UnknownLocaleError):
+        # fallback to English
+        logger.warning(
+            __('Invalid Babel locale: %r.'), locale, type='i18n', subtype='babel'
+        )
+        return formatter(date, format, locale='en')  # type: ignore[arg-type]
+    except AttributeError:
+        logger.warning(
+            __(
+                'Invalid date format. Quote the string by single quote '
+                'if you want to output it directly: %s'
+            ),
+            format,
+            type='i18n',
+            subtype='babel',
+        )
+        return format
+
+
+def format_date(
+    format: str,
+    *,
+    date: datetime | dt.date | None = None,
+    language: str,
+    local_time: bool = False,
+) -> str:
+    """Format *date* with a :manpage:`strftime(3)`-like *format*.
+
+    The current time is used when *date* is not given.
+    If *local_time* is true, *date* is converted to the local time zone.
+    """
+    if date is None:
+        # If time is not specified, try to use $SOURCE_DATE_EPOCH variable
+        # See https://wiki.debian.org/ReproducibleBuilds/TimestampsProposal
+        source_date_epoch = os.getenv('SOURCE_DATE_EPOCH')
+        if source_date_epoch is not None:
+            date = datetime.fromtimestamp(float(source_date_epoch), tz=UTC)
+            # The result must be reproducible, so do not use the local time zone.
+            local_time = False
+        else:
+            date = datetime.now(tz=UTC)
+
+    if local_time and isinstance(date, datetime):
+        date = date.astimezone()
+
+    result = []
+    for token in date_format_re.split(format):
+        if token not in date_format_mappings:
+            # raw string
+            result.append(token)
+            continue
+
+        babel_format = date_format_mappings[token]
+        # Check if we have to use a different babel formatter than
+        # format_datetime, because we only want to format a date or a time.
+        function: Formatter
+        if token == '%x':
+            function = babel.dates.format_date
+        elif token == '%X':
+            function = babel.dates.format_time
+        else:
+            function = babel.dates.format_datetime
+
+        result.append(
+            babel_format_date(date, babel_format, locale=language, formatter=function)
+        )
+
+    return ''.join(result)
+
+
+def get_image_filename_for_language(
+    filename: str | os.PathLike[str],
+    env: BuildEnvironment,
+) -> str:
+    root, ext = os.path.splitext(filename)
+    dirname, basename = os.path.split(root)
+    docpath = os.path.dirname(env.current_document.docname)
+    try:
+        return env.config.figure_language_filename.format(
+            root=root,
+            ext=ext,
+            path=dirname and dirname + SEP,
+            basename=basename,
+            docpath=docpath and docpath + SEP,
+            language=env.config.language,
+        )
+    except KeyError as exc:
+        msg = f'Invalid figure_language_filename: {exc!r}'
+        raise SphinxError(msg) from exc
+
+
+def search_image_for_language(filename: str, env: BuildEnvironment) -> str:
+    """Return the translated version of *filename* if there is one."""
+    translated = get_image_filename_for_language(filename, env)
+    _, abspath = env.relfn2path(translated)
+    if os.path.exists(abspath):
+        return translated
+    return filename

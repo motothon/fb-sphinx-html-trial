@@ -4,7 +4,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from sphinx.util.matching import Matcher, compile_matchers, get_matching_files
+import pytest
+
+from sphinx.util.matching import (
+    Matcher,
+    compile_matchers,
+    get_matching_files,
+    patfilter,
+    patmatch,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -319,3 +327,38 @@ def test_get_matching_files_all_include_question_mark(rootdir: Path) -> None:
         'img.pdf',
         'img.png',
     ]
+
+
+@pytest.mark.parametrize(
+    ('name', 'pat', 'expected'),
+    [
+        ('hello.py', '*.py', True),
+        ('sub/hello.py', '*.py', False),
+        ('sub/hello.py', '**.py', True),
+        ('a/b', 'a?b', False),
+        ('a-b', 'a?b', True),
+        ('a/b', 'a[!x]b', False),
+        ('a-b', 'a[!x]b', True),
+        ('axb', 'a[!x]b', False),
+        # the whole name must match, not just a prefix
+        ('hello.pyc', '*.py', False),
+        ('', '*', True),
+        ('', '?', False),
+    ],
+)
+def test_patmatch(name: str, pat: str, expected: bool) -> None:
+    # call twice, as compiled patterns are cached
+    for _ in range(2):
+        match = patmatch(name, pat)
+        assert (match is not None) is expected
+        if match is not None:
+            assert match.group() == name
+
+
+def test_patfilter() -> None:
+    names = ['b.py', 'sub/a.py', 'a.py', 'a.txt']
+    # the order of the names is preserved
+    assert patfilter(names, '*.py') == ['b.py', 'a.py']
+    assert patfilter(iter(names), '**.py') == ['b.py', 'sub/a.py', 'a.py']
+    assert patfilter(names, '*.rst') == []
+    assert patfilter([], '*') == []

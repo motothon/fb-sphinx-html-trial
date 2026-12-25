@@ -160,22 +160,22 @@ def getmro(obj: Any) -> tuple[type, ...]:
     return ()
 
 
+def getorigbases(obj: Any) -> tuple[Any, ...] | None:
+    """Safely get ``obj.__orig_bases__``.
 
+    This returns ``None`` if the object is not a class or if ``__orig_bases__``
+    is not well-defined (e.g., a non-tuple object or an empty sequence).
+    """
+    if not isclass(obj):
+        return None
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    # Look at the namespace of the class itself,
+    # to not return the ``__orig_bases__`` of a parent class.
+    __dict__ = safe_getattr(obj, '__dict__', {})
+    __orig_bases__ = __dict__.get('__orig_bases__')
+    if isinstance(__orig_bases__, tuple) and len(__orig_bases__) > 0:
+        return __orig_bases__
+    return None
 
 
 def getslots(obj: Any) -> dict[str, Any] | dict[str, None] | None:
@@ -329,9 +329,9 @@ def isdescriptor(x: Any) -> TypeIs[_SupportsGet | _SupportsSet | _SupportsDelete
     )
 
 
-
-
-
+def isabstractmethod(obj: Any) -> bool:
+    """Check if the object is an :func:`abstractmethod`."""
+    return safe_getattr(obj, '__isabstractmethod__', False) is True
 
 
 def isboundmethod(method: MethodType) -> bool:
@@ -379,19 +379,17 @@ def isattributedescriptor(obj: Any) -> bool:
     return False
 
 
+def is_singledispatch_function(obj: Any) -> bool:
+    """Check if the object is a :func:`~functools.singledispatch` function."""
+    if not inspect.isfunction(obj) or not hasattr(obj, 'register'):
+        return False
+    dispatch = safe_getattr(obj, 'dispatch', None)
+    return safe_getattr(dispatch, '__module__', None) == 'functools'
 
 
-
-
-
-
-
-
-
-
-
-
-
+def is_singledispatch_method(obj: Any) -> TypeIs[singledispatchmethod[Any]]:
+    """Check if the object is a :class:`~functools.singledispatchmethod`."""
+    return isinstance(obj, singledispatchmethod)
 
 
 def isfunction(obj: Any) -> TypeIs[types.FunctionType]:

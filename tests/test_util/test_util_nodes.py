@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from textwrap import dedent
 from typing import TYPE_CHECKING, Any
 
@@ -10,15 +11,24 @@ from docutils import frontend, nodes
 from docutils.parsers import rst
 from docutils.utils import new_document
 
+from sphinx import addnodes
 from sphinx.transforms import ApplySourceWorkaround
 from sphinx.util.nodes import (
     NodeMatcher,
     apply_source_workaround,
     clean_astext,
+    copy_source_info,
     extract_messages,
+    get_full_module_name,
+    get_node_line,
+    get_node_source,
     make_id,
+    process_index_entry,
+    process_only_nodes,
+    repr_domxml,
     split_explicit_title,
 )
+from sphinx.util.tags import Tags
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -271,3 +281,125 @@ def test_apply_source_workaround_literal_block_no_source() -> None:
     assert literal_block.source is None
     assert list_item.source is None
     assert bullet_list.source is None
+
+
+@pytest.mark.parametrize(
+    ('title', 'expected'),
+    [
+        # an escaped "<" does not start a target
+        ('hello \x00<world>', (False, 'hello \x00<world>', 'hello \x00<world>')),
+        # an explicit target requires a title
+        ('<world>', (False, '<world>', '<world>')),
+        ('hello <>', (True, 'hello', '')),
+        ('hello\nthere <world>', (True, 'hello\nthere', 'world')),
+    ],
+)
+def test_split_explicit_title_edge_cases(
+    title: str, expected: tuple[bool, str, str]
+) -> None:
+    assert split_explicit_title(title) == expected
+
+
+def test_get_node_source_and_line() -> None:
+    child = nodes.paragraph()
+    parent = nodes.section('', child)
+    with pytest.raises(ValueError, match='source'):
+        get_node_source(child)
+    with pytest.raises(ValueError, match='line'):
+        get_node_line(child)
+
+    # the nearest ancestor is used
+    parent.source, parent.line = 'parent.rst', 3
+    assert get_node_source(child) == 'parent.rst'
+    assert get_node_line(child) == 3
+    child.source, child.line = 'child.rst', 5
+    assert get_node_source(child) == 'child.rst'
+    assert get_node_line(child) == 5
+
+
+def test_copy_source_info() -> None:
+    src = nodes.paragraph()
+    dst = nodes.paragraph()
+    # missing information is ignored
+    copy_source_info(src, dst)
+    assert (dst.source, dst.line) == (None, None)
+
+    src.source = 'src.rst'
+    copy_source_info(src, dst)
+    assert (dst.source, dst.line) == ('src.rst', None)
+
+    src.line = 7
+    copy_source_info(src, dst)
+    assert (dst.source, dst.line) == ('src.rst', 7)
+
+
+def test_debug_representations() -> None:
+    node = nodes.paragraph('', 'x' * 200)
+    assert get_full_module_name(node) == 'docutils.nodes.paragraph'
+    assert repr_domxml(nodes.paragraph('', 'a')) == '<paragraph>a</paragraph>'
+    assert repr_domxml(node) == '<paragraph>' + 'x' * 69 + '...'
+    assert repr_domxml(node, length=0) == f'<paragraph>{"x" * 200}</paragraph>'
+
+
+@pytest.mark.parametrize(
+    ('entry', 'expected'),
+    [
+        ('single: a; b', [('single', 'a; b', 'id', '', None)]),
+        ('  pair:a; b ', [('pair', 'a; b', 'id', '', None)]),
+        ('! pair: a; b', [('pair', 'a; b', 'id', 'main', None)]),
+        ('double: a; b', [('pair', 'a; b', 'id', '', None)]),
+        ('triple: a; b; c', [('triple', 'a; b; c', 'id', '', None)]),
+        ('see: a; b', [('see', 'a; b', 'id', '', None)]),
+        ('seealso: a; b', [('seealso', 'a; b', 'id', '', None)]),
+        # shorthand notation
+        (
+            'a, !b, ,! c',
+            [
+                ('single', 'a', 'id', '', None),
+                ('single', 'b', 'id', 'main', None),
+                ('single', 'c', 'id', 'main', None),
+            ],
+        ),
+        (
+            '!a, b',
+            [('single', 'a', 'id', 'main', None), ('single', 'b', 'id', '', None)],
+        ),
+        ('unknown: a', [('single', 'unknown: a', 'id', '', None)]),
+        # empty values are reported later, by the index domain
+        ('single:', [('single', '', 'id', '', None)]),
+        ('', []),
+    ],
+)
+def test_process_index_entry(
+    entry: str, expected: list[tuple[str, str, str, str, str | None]]
+) -> None:
+    assert process_index_entry(entry, 'id') == expected
+
+
+def test_process_index_entry_deprecated(caplog: pytest.LogCaptureFixture) -> None:
+    logger = logging.getLogger('sphinx')
+    logger.addHandler(caplog.handler)
+    try:
+        entries = process_index_entry('!module: hashlib', 'id')
+    finally:
+        logger.removeHandler(caplog.handler)
+    assert entries == [('pair', 'module; hashlib', 'id', 'main', None)]
+    assert (
+        "'module' is deprecated for index entries (from entry 'module: hashlib'). "
+        "Use 'pair: module; hashlib' instead."
+    ) in caplog.text
+
+
+def test_process_only_nodes() -> None:
+    doctree = nodes.section()
+    for expr in ('html', 'not html', 'html and'):
+        doctree += addnodes.only('', nodes.paragraph('', expr), expr=expr)
+    process_only_nodes(doctree, Tags(['html']))
+
+    # content with an invalid expression is kept
+    assert [type(node) for node in doctree] == [
+        nodes.paragraph,
+        nodes.comment,
+        nodes.paragraph,
+    ]
+    assert doctree.astext() == 'html\n\n\n\nhtml and'

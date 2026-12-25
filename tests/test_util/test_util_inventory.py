@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import posixpath
+from io import BytesIO
 from typing import TYPE_CHECKING
 
 import pytest
@@ -118,3 +120,33 @@ def test_inventory_localization(tmp_path: Path) -> None:
 
     # Ensure that the inventory contents differ
     assert inventory_et.read_bytes() != inventory_en.read_bytes()
+
+
+@pytest.mark.parametrize('content', [INVENTORY_V1, INVENTORY_V2])
+def test_inventory_load(content: bytes) -> None:
+    def joinfunc(base: str, path: str) -> str:
+        pytest.fail('joinfunc must not be called')
+
+    inv = InventoryFile.load(BytesIO(content), '/util', joinfunc)
+    assert type(inv) is dict
+    assert inv == InventoryFile.loads(content, uri='/util').data
+
+
+@pytest.mark.parametrize(
+    ('content', 'message'),
+    [
+        (b'', 'invalid inventory header: '),
+        (b'spam\n', 'invalid inventory header: spam'),
+        (
+            b'# Sphinx inventory version 3\n',
+            "unknown or unsupported inventory version: '3'",
+        ),
+        (
+            b'# Sphinx inventory version 2\n# Project: foo\n',
+            'missing project name or version',
+        ),
+    ],
+)
+def test_inventory_load_invalid(content: bytes, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        InventoryFile.load(BytesIO(content), '/util', posixpath.join)
