@@ -3,6 +3,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import pytest
+from docutils import nodes
+
+from sphinx.ext.extlinks import make_link_role
 
 if TYPE_CHECKING:
     from sphinx.testing.util import SphinxTestApp
@@ -58,3 +61,18 @@ def test_all_replacements_suggested_if_multiple_replacements_possible(
     assert message % (14, ':repo:`octocat`') in warning_output
     assert message % (16, ':repo:`inline replaceable link <octocat>`') in warning_output
     assert message % (18, ':repo:`replaceable link <octocat>`') in warning_output
+
+
+def test_extlinks_role_captions() -> None:
+    def run(caption: str | None, text: str) -> tuple[str, str]:
+        role = make_link_role('issue', 'https://example.org/%s?a=%%20', caption)
+        (node,), messages = role('issue', '', text, 1, None)  # type: ignore[arg-type]
+        assert messages == []
+        assert isinstance(node, nodes.reference)
+        assert node['classes'] == ['extlink-issue']
+        return node.astext(), node['refuri']
+
+    uri = 'https://example.org/1?a=%20'
+    assert run(None, '1') == (uri, uri)
+    assert run('issue %s', '1') == ('issue 1', uri)
+    assert run('issue %s', 'the first <1>') == ('the first', uri)

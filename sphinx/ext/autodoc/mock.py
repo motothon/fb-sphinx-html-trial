@@ -154,21 +154,21 @@ class MockFinder(MetaPathFinder):
             sys.modules.pop(modname, None)
 
 
+@contextlib.contextmanager
+def mock(modnames: list[str]) -> Iterator[None]:
+    """Insert mock modules during context::
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    with mock(['target.module.name']):
+        # mock modules are enabled here
+        ...
+    """
+    finder = MockFinder(modnames)
+    sys.meta_path.insert(0, finder)
+    try:
+        yield
+    finally:
+        sys.meta_path.remove(finder)
+        finder.invalidate_caches()
 
 
 def ismockmodule(subject: Any) -> TypeIs[_MockModule]:

@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, NewType, TypeVar
 
 from sphinx.errors import PycodeError
 from sphinx.ext.autodoc._property_types import _ClassDefProperties
@@ -9,7 +9,6 @@ from sphinx.ext.autodoc._sentinels import (
     SLOTS_ATTR,
     UNINITIALIZED_ATTR,
 )
-from sphinx.locale import __
 from sphinx.pycode import ModuleAnalyzer
 from sphinx.util import inspect, logging
 from sphinx.util.docstrings import prepare_docstring
@@ -99,183 +98,200 @@ def _process_docstrings(
             yield ''
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def _get_docstring_lines(
+    props: _ItemProperties,
+    *,
+    class_doc_from: Literal['both', 'class', 'init'],
+    get_attr: _AttrGetter,
+    inherit_docstrings: bool,
+    parent: Any,
+    tab_width: int,
+    _new_docstrings: Sequence[Sequence[str]] | None = None,
+) -> Sequence[Sequence[str]] | None:
+    """Return the lines of the docstring(s) for the object described by *props*.
+
+    When it returns None, autodoc-process-docstring will not be called for this
+    object.
+    """
+    if props.obj_type in {'class', 'exception'}:
+        assert isinstance(props, _ClassDefProperties)
+        return _get_class_docstring_lines(
+            props,
+            class_doc_from=class_doc_from,
+            get_attr=get_attr,
+            inherit_docstrings=inherit_docstrings,
+            parent=parent,
+            tab_width=tab_width,
+            _new_docstrings=_new_docstrings,
+        )
+
+    if props.obj_type == 'method':
+        docstrings = _get_doc(
+            props._obj,
+            props=props,
+            inherit_docstrings=inherit_docstrings,
+            _new_docstrings=_new_docstrings,
+            parent=parent,
+            tab_width=tab_width,
+        )
+        # Ignore the docstrings of the default constructors
+        if props.name == '__init__' and docstrings == _OBJECT_INIT_DOCSTRING:
+            return ()
+        if props.name == '__new__' and docstrings == _OBJECT_NEW_DOCSTRING:
+            return ()
+        return docstrings
+
+    if props.obj_type in {'data', 'type'}:
+        # Check the variable has a docstring-comment
+        comment = _get_variable_comment(props)
+        if comment is not None:
+            return (comment,)
+
+    if props.obj_type == 'type':
+        # Type aliases don't have a docstring of their own.
+        # Don't show the documentation of ``TypeAliasType`` instead.
+        return ()
+
+    if props.obj_type == 'attribute':
+        return _get_attribute_docstring_lines(
+            props,
+            parent=parent,
+            tab_width=tab_width,
+            _new_docstrings=_new_docstrings,
+        )
+
+    return _get_doc(
+        props._obj,
+        props=props,
+        inherit_docstrings=inherit_docstrings,
+        _new_docstrings=_new_docstrings,
+        parent=parent,
+        tab_width=tab_width,
+    )
+
+
+def _get_class_docstring_lines(
+    props: _ClassDefProperties,
+    *,
+    class_doc_from: Literal['both', 'class', 'init'],
+    get_attr: _AttrGetter,
+    inherit_docstrings: bool,
+    parent: Any,
+    tab_width: int,
+    _new_docstrings: Sequence[Sequence[str]] | None,
+) -> Sequence[Sequence[str]] | None:
+    obj = props._obj
+    if isinstance(obj, (NewType, TypeVar)) and obj.__doc__ == type(obj).__doc__:
+        # Don't show the documentation of ``NewType`` or ``TypeVar`` itself.
+        return ()
+
+    if props.doc_as_attr:
+        # Don't show the docstring of the class when it is an alias.
+        if _class_variable_comment(props):
+            return ()
+        return None
+
+    if _new_docstrings is not None:
+        return _new_docstrings
+
+    docstrings: list[Sequence[str]] = []
+    # The docstring of the class itself is never inherited.
+    if class_docstring := getdoc(obj):
+        docstrings.append(tuple(prepare_docstring(class_docstring, tab_width)))
+
+    # for classes, what the "docstring" is can be controlled via a
+    # config value; the default is only the class docstring
+    if class_doc_from not in {'both', 'init'}:
+        return tuple(docstrings)
+
+    # Use ``__new__()`` if ``__init__()`` is not documented.
+    for name, default_docstring in (
+        ('__init__', _OBJECT_INIT_DOCSTRING),
+        ('__new__', _OBJECT_NEW_DOCSTRING),
+    ):
+        docstring = getdoc(
+            get_attr(obj, name, None),
+            allow_inherited=inherit_docstrings,
+            cls=obj,
+            name=name,
+        )
+        if not docstring:
+            continue
+        doclines = tuple(prepare_docstring(docstring, tab_width))
+        if not doclines or (doclines,) == default_docstring:
+            continue
+        if class_doc_from == 'init':
+            return (doclines,)
+        docstrings.append(doclines)
+        break
+    return tuple(docstrings)
+
+
+def _get_attribute_docstring_lines(
+    props: _ItemProperties,
+    *,
+    parent: Any,
+    tab_width: int,
+    _new_docstrings: Sequence[Sequence[str]] | None,
+) -> Sequence[Sequence[str]] | None:
+    from sphinx.ext.autodoc.importer import (
+        _get_attribute_comment,
+        _is_runtime_instance_attribute_not_commented,
+    )
+
+    # Check the attribute has a docstring-comment
+    comment = _get_attribute_comment(
+        parent=parent, obj_path=props.parts, attrname=props.name
+    )
+    if comment is not None:
+        return (comment,)
+
+    obj = props._obj
+    if obj is SLOTS_ATTR:
+        # Support for __slots__
+        docstring = (inspect.getslots(parent) or {}).get(props.name)
+        if docstring and isinstance(docstring, str):
+            return (tuple(prepare_docstring(docstring, tab_width)),)
+        return ()
+
+    if (
+        obj is RUNTIME_INSTANCE_ATTRIBUTE
+        and _is_runtime_instance_attribute_not_commented(
+            parent=parent, obj_path=props.parts
+        )
+    ):
+        return None
+
+    if obj is UNINITIALIZED_ATTR:
+        return None
+
+    if not inspect.isattributedescriptor(obj):
+        # the docstring of non-data descriptor is very probably
+        # the wrong thing to display
+        return None
+
+    # Do not inherit docstrings, to avoid obtaining a docstring from the value
+    # which the descriptor returns unexpectedly.
+    # See: https://github.com/sphinx-doc/sphinx/issues/7805
+    return _get_doc(
+        obj,
+        props=props,
+        inherit_docstrings=False,
+        _new_docstrings=_new_docstrings,
+        parent=parent,
+        tab_width=tab_width,
+    )
+
+
+def _get_variable_comment(props: _ItemProperties) -> Sequence[str] | None:
+    """Get the doc-comment of a module level variable or type alias."""
+    try:
+        analyzer = ModuleAnalyzer.for_module(props.module_name)
+        analyzer.analyze()
+    except PycodeError:
+        return None
+    comment = analyzer.attr_docs.get(('.'.join(props.parent_names), props.name))
+    return tuple(comment) if comment else None
 
 
 def _get_doc(

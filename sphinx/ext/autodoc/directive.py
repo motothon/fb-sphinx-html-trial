@@ -5,19 +5,19 @@ from typing import TYPE_CHECKING
 from docutils import nodes
 from docutils.statemachine import StringList
 
-from sphinx.ext.autodoc._directive_options import _AutoDocumenterOptions
-
-
-
+from sphinx.ext.autodoc._directive_options import (
+    _AutoDocumenterOptions,
+    _process_documenter_options,
+)
 from sphinx.ext.autodoc._generate import _generate_directives
-
+from sphinx.ext.autodoc.importer import _load_object_by_name
 from sphinx.util import logging
-from sphinx.util.docutils import SphinxDirective
+from sphinx.util.docutils import SphinxDirective, switch_source_input
 from sphinx.util.inspect import safe_getattr
 from sphinx.util.parsing import nested_parse_to_nodes
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from typing import Any, NoReturn
 
     from docutils.nodes import Node
@@ -34,17 +34,17 @@ class _AutodocAttrGetter:
 
     __slots__ = ('_attr_getters',)
 
+    def __init__(
+        self, attr_getters: Mapping[type, Callable[[Any, str, Any], Any]], /
+    ) -> None:
+        super().__setattr__('_attr_getters', tuple(attr_getters.items()))
 
+    def __call__(self, obj: Any, name: str, *defargs: Any) -> Any:
+        for typ, func in self._attr_getters:
+            if isinstance(obj, typ):
+                return func(obj, name, *defargs)
 
-
-
-
-
-
-
-
-
-
+        return safe_getattr(obj, name, *defargs)
 
     def __repr__(self) -> str:
         return f'_AutodocAttrGetter({dict(self._attr_getters)!r})'
@@ -61,27 +61,27 @@ class _AutodocAttrGetter:
 class DummyOptionSpec(dict[str, 'Callable[[str], str]']):  # NoQA: FURB189
     """An option_spec allows any options."""
 
-
-
-
+    def __bool__(self) -> bool:
+        """Behaves like some options are defined."""
+        return True
 
     def __getitem__(self, _key: str) -> Callable[[str], str]:
         return lambda x: x
 
 
+def parse_generated_content(
+    state: RSTState, content: StringList, titles_allowed: bool
+) -> list[Node]:
+    """Parse the generated *content* into nodes."""
+    with switch_source_input(state, content):
+        if titles_allowed:
+            return nested_parse_to_nodes(state, content)
 
-
-
-
-
-
-
-
-
-
-
-
-
+        node = nodes.paragraph()
+        # necessary so that the child nodes get the right source/line set
+        node.document = state.document
+        state.nested_parse(content, 0, node, match_titles=False)
+        return node.children
 
 
 class AutodocDirective(SphinxDirective):
@@ -97,89 +97,79 @@ class AutodocDirective(SphinxDirective):
     optional_arguments = 0
     final_argument_whitespace = True
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def run(self) -> list[Node]:
+        source, lineno = self.get_source_info()
+        logger.debug('[autodoc] %s:%s: input:\n%s', source, lineno, self.block_text)
+
+        env = self.env
+        config = env.config
+        current_document = env.current_document
+        events = env.events
+        registry = env._registry
+        get_attr = _AutodocAttrGetter(registry.autodoc_attrgetters)
+
+        # look up target Documenter
+        objtype = self.name.removeprefix('auto')
+        documenter = registry.documenters[objtype]
+
+        # process the options with the selected documenter's option_spec
+        try:
+            options = _process_documenter_options(
+                option_spec=documenter.option_spec,
+                default_options=config.autodoc_default_options,
+                options=self.options,
+            )
+        except (KeyError, ValueError, TypeError) as exc:
+            # an option is either unknown or has a wrong type
+            logger.error(  # NoQA: TRY400
+                'An option to %s is either unknown or has an invalid value: %s',
+                self.name,
+                exc,
+                location=(current_document.docname, lineno),
+            )
+            return []
+        documenter_options = _AutoDocumenterOptions.from_directive_options(options)
+        documenter_options._tab_width = self.state.document.settings.tab_width
+
+        # generate the output
+        props = _load_object_by_name(
+            name=self.arguments[0],
+            objtype=objtype,  # type: ignore[arg-type]
+            mock_imports=config.autodoc_mock_imports,
+            type_aliases=config.autodoc_type_aliases,
+            current_document=current_document,
+            config=config,
+            env=env,
+            events=events,
+            get_attr=get_attr,
+            options=documenter_options,
+        )
+        if props is None:
+            return []
+
+        record_dependencies: set[str] = set()
+        result = StringList()
+        _generate_directives(
+            more_content=self.content,
+            config=config,
+            current_document=current_document,
+            env=env,
+            events=events,
+            get_attr=get_attr,
+            indent='',
+            options=documenter_options,
+            props=props,
+            record_dependencies=record_dependencies,
+            result=result,
+        )
+        if not result:
+            return []
+
+        logger.debug('[autodoc] output:\n%s', '\n'.join(result))
+
+        # record all filenames as dependencies -- this will at least
+        # partially make automatic invalidation possible
+        for filename in sorted(record_dependencies):
+            self.state.document.settings.record_dependencies.add(filename)
+
+        return parse_generated_content(self.state, result, documenter.titles_allowed)
