@@ -381,12 +381,10 @@ def isattributedescriptor(obj: Any) -> bool:
 
 def is_singledispatch_function(obj: Any) -> bool:
     """Check if the object is a :func:`~functools.singledispatch` function."""
-    return (
-        inspect.isfunction(obj)
-        and hasattr(obj, 'dispatch')
-        and hasattr(obj, 'register')
-        and obj.dispatch.__module__ == 'functools'
-    )
+    if not inspect.isfunction(obj) or not hasattr(obj, 'register'):
+        return False
+    dispatch = safe_getattr(obj, 'dispatch', None)
+    return safe_getattr(dispatch, '__module__', None) == 'functools'
 
 
 def is_singledispatch_method(obj: Any) -> TypeIs[singledispatchmethod[Any]]:

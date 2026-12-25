@@ -52,12 +52,12 @@ def test_transform_all() -> None:
     # grouped fields are merged at the position of the first field
     field_list = content[1]
     assert isinstance(field_list, nodes.field_list)
-    assert [field[0].astext() for field in field_list] == [
+    assert [field.children[0].astext() for field in field_list] == [
         'Raises',
         'Returns',
         'Custom',
     ]
     assert len(list(field_list[0].findall(nodes.list_item))) == 2
     # only immediate children are transformed
-    assert content[2][0] is nested
-    assert nested[0][0].astext() == 'raises Nested'
+    assert content[2].children[0] is nested
+    assert nested[0].children[0].astext() == 'raises Nested'
