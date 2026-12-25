@@ -112,7 +112,7 @@ lint = [
     "sphinx-lint>=0.9",
 ]
 package = [
-    "betterproto==2.0.0b6",  # resolution fails without betterproto
+    "betterproto==2.0.0b7",  # resolution fails without betterproto
     "build",
     "pypi-attestations==0.0.27",
     "twine>=6.1",
