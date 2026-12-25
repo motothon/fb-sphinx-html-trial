@@ -1,0 +1,211 @@
+name: fb-sphinx-html-dev
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  test:
+    name: pytest (py${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+          pip install "pytest>=8.0" "pytest-xdist[psutil]>=3.4" pytest-timeout defusedxml pytest-cov
+
+      - name: Run development tests
+        id: pytest
+        continue-on-error: true
+        run: |
+          mkdir -p artifacts
+          # Development only: existing regression files plus tests written in this repo.
+          # Do not restore or run the withheld scoring tests.
+          root=$(git rev-list --max-parents=0 HEAD | tail -n 1)
+          extra=$(git diff --name-only --diff-filter=AM "$root" HEAD -- 'tests/*.py' ':(glob)tests/**/*.py' | grep -v '/roots/' | while read -r f; do [ -f "$f" ] && echo "$f"; done | sort -u | tr '\n' ' ')
+          echo "agent tests: $extra"
+          set +e
+          python -m pytest -rA --tb=short --color=no -p no:xdist --rootdir=. \
+            --junitxml=artifacts/junit.xml \
+            --cov=sphinx --cov-report=xml:artifacts/coverage.xml \
+            --cov-report=term \
+            tests/test_util/test_util_inspect.py \
+            tests/test_extensions/test_ext_duration.py \
+            tests/test_theming/test_theming.py \
+            tests/test_ext_intersphinx/test_ext_intersphinx.py \
+            tests/test_util/test_util_uri.py \
+            $extra \
+            2>&1 | tee artifacts/pytest.log
+          status=${PIPESTATUS[0]}
+          echo "exit_code=$status" >> "$GITHUB_OUTPUT"
+          exit "$status"
+
+      - name: Mutation testing (lightweight)
+        id: mutmut
+        continue-on-error: true
+        run: |
+          mkdir -p artifacts
+          pip install mutmut
+          set +e
+          timeout 180 mutmut run --paths-to-mutate sphinx/util/ \
+            --runner "python -m pytest -q -p no:xdist tests/test_util/test_util_inspect.py tests/test_extensions/test_ext_duration.py tests/test_theming/test_theming.py tests/test_ext_intersphinx/test_ext_intersphinx.py tests/test_util/test_util_uri.py" \
+            > artifacts/mutmut.log 2>&1
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          mutmut results > artifacts/mutmut-results.txt 2>&1 || true
+
+      - name: Job summary
+        if: always()
+        run: |
+          {
+            echo "## 開発テスト結果 (Python ${{ matrix.python-version }})"
+            echo
+            echo "- pytest exit code: ${{ steps.pytest.outputs.exit_code }}"
+            if [ -f artifacts/junit.xml ]; then
+              python - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("artifacts/junit.xml").getroot()
+          suites = [root] if root.tag == "testsuite" else list(root)
+          tests = failures = errors = skipped = 0
+          for s in suites:
+              tests += int(s.attrib.get("tests", 0))
+              failures += int(s.attrib.get("failures", 0))
+              errors += int(s.attrib.get("errors", 0))
+              skipped += int(s.attrib.get("skipped", 0))
+          print(f"- tests: {tests}, failures: {failures}, errors: {errors}, skipped: {skipped}")
+          PY
+            else
+              echo "- junit.xml なし"
+            fi
+            echo
+            echo "### 変更ファイル数"
+            base="${{ github.event.pull_request.base.sha }}"
+            if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+              n=$(git diff --name-only "$base"...HEAD | wc -l)
+              echo "- PR base からの変更ファイル数: $n"
+              git diff --name-only "$base"...HEAD | sed 's/^/  - /'
+            elif git rev-parse HEAD~1 >/dev/null 2>&1; then
+              n=$(git diff --name-only HEAD~1 HEAD | wc -l)
+              echo "- 直前コミットからの変更ファイル数: $n"
+              git diff --name-only HEAD~1 HEAD | sed 's/^/  - /'
+            else
+              echo "- 比較対象なし"
+            fi
+            echo
+            echo "### 変異テスト"
+            if [ -s artifacts/mutmut-results.txt ]; then
+              echo '```'
+              head -n 40 artifacts/mutmut-results.txt
+              echo '```'
+            elif [ -f artifacts/mutmut.log ]; then
+              echo "- mutmut は結果ファイルを出せなかった。ログ末尾:"
+              echo '```'
+              tail -n 30 artifacts/mutmut.log
+              echo '```'
+            else
+              echo "- 変異テスト未実行"
+            fi
+            if [ -f artifacts/pytest.log ] && grep -qE "FAILED|ERROR" artifacts/pytest.log; then
+              echo
+              echo "### 失敗ハイライト"
+              echo '```'
+              grep -E "FAILED|ERROR" artifacts/pytest.log | head -n 40
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish Pull Request Artifacts (PR Artifacts tab)
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          COMMIT_SHA: ${{ github.event.pull_request.head.sha }}
+          PYTEST_EXIT: ${{ steps.pytest.outputs.exit_code }}
+        run: |
+          python3 - <<'PY'
+          import html, json, os, pathlib, subprocess
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          pr = os.environ["PR_NUMBER"]
+          sha = os.environ["COMMIT_SHA"][:7]
+          rc = os.environ.get("PYTEST_EXIT", "?")
+          status = "PASS" if rc == "0" else f"FAIL (exit={rc})"
+          pytest_log = pathlib.Path("artifacts/pytest.log").read_text(errors="replace") if pathlib.Path("artifacts/pytest.log").exists() else "(no pytest.log)"
+          tail_lines = "\n".join(pytest_log.splitlines()[-25:])
+          mut_text = pathlib.Path("artifacts/mutmut-results.txt").read_text(errors="replace")[:2000] if pathlib.Path("artifacts/mutmut-results.txt").exists() else "(mutmut 未実行または出力なし)"
+
+          md_body = f"""# CI Verification Report (`{sha}`)
+
+          - **Result**: `{status}`
+          - **Python**: `3.11`
+          - **Commit**: `{sha}`
+
+          ## pytest tail
+          ```text
+          {tail_lines}
+          ```
+
+          ## Mutation test summary
+          ```text
+          {mut_text}
+          ```
+          """
+
+          html_body = f"""<!doctype html>
+          <html lang="ja"><head><meta charset="utf-8"><title>CI Report {sha}</title>
+          <style>
+            body {{ font-family: system-ui, sans-serif; padding: 16px; color: #1f2328; }}
+            .badge {{ display:inline-block; padding:4px 10px; border-radius:999px; font-weight:600; color:#fff; background:{'#1a7f37' if rc=='0' else '#cf222e'}; }}
+            pre {{ background:#f6f8fa; padding:12px; border-radius:8px; overflow:auto; font-size:12px; }}
+          </style></head><body>
+          <h1>CI Verification Report (<code>{html.escape(sha)}</code>)</h1>
+          <p><span class="badge">{html.escape(status)}</span></p>
+          <h2>pytest tail</h2><pre>{html.escape(tail_lines)}</pre>
+          <h2>Mutation test summary</h2><pre>{html.escape(mut_text)}</pre>
+          </body></html>"""
+
+          for name, ptype, body in [
+              ("ci-verification-report", "generic", md_body),
+              ("ci-verification-html", "embedded_html", html_body),
+          ]:
+              payload = json.dumps({"type": ptype, "body": body})
+              proc = subprocess.run(
+                  ["gh", "api", "--method", "PUT",
+                   "-H", "Accept: application/vnd.github+json",
+                   "-H", "X-GitHub-Api-Version: 2022-11-28",
+                   f"repos/{repo}/pulls/{pr}/artifacts/{name}",
+                   "--input", "-"],
+                  input=payload, text=True, capture_output=True
+              )
+              print(f"[{name}] rc={proc.returncode} stderr={proc.stderr.strip()[:200]}")
+          PY
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-evidence-py${{ matrix.python-version }}
+          path: artifacts/
+          if-no-files-found: warn
+
+      - name: Fail if pytest failed
+        if: steps.pytest.outputs.exit_code != '0'
+        run: exit 1
