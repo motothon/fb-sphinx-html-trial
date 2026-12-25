@@ -208,7 +208,7 @@ def get_type_hints(
         return typing.get_type_hints(
             obj, globalns, localns, include_extras=include_extras
         )
-    except (AttributeError, NameError, TypeError):
+    except (AttributeError, NameError, SyntaxError, TypeError):
         # Failed to evaluate a forward reference (e.g. a name that is only imported
         # if ``TYPE_CHECKING`` is true), or *obj* is not supported.
         # Fall back to the unevaluated annotations.

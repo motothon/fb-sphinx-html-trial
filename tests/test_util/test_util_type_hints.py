@@ -42,3 +42,10 @@ def test_get_type_hints_unsupported_objects() -> None:
         pass
 
     assert get_type_hints(Broken) == {}
+
+
+def test_get_type_hints_invalid_syntax() -> None:
+    def func(a) -> None: ...  # type: ignore[no-untyped-def]
+
+    func.__annotations__ = {'a': 'array of int'}
+    assert get_type_hints(func) == {'a': 'array of int'}

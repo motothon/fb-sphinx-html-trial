@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import os.path
 from glob import glob
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -130,7 +131,8 @@ class ImageCollector(EnvironmentCollector):
                 )
                 continue
             if mimetype is None:
-                mimetype = 'image/x-' + new_imgpath.suffix[1:]
+                _, suffix = os.path.splitext(filename)
+                mimetype = 'image/x-' + suffix[1:]
             globbed.setdefault(mimetype, []).append(new_imgpath.as_posix())
         for mimetype, files in globbed.items():
             # select the most similar (i.e. shortest) filename

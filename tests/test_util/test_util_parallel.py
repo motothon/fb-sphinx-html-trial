@@ -75,3 +75,41 @@ def test_child_logs_are_forwarded(caplog: pytest.LogCaptureFixture) -> None:
     finally:
         logger.removeHandler(caplog.handler)
     assert 'from child' in caplog.text
+
+
+def _sleep(seconds: float) -> None:
+    time.sleep(seconds)
+
+
+def _fail_result(_arg: float, _result: None) -> None:
+    msg = 'result_func failed'
+    raise ValueError(msg)
+
+
+def test_result_func_failure_in_join() -> None:
+    tasks = ParallelTasks(2)
+    tasks.add_task(_sleep, 0.2, _fail_result)
+    tasks.add_task(_sleep, 60)
+    # the original exception is raised, and the other child process is terminated
+    with pytest.raises(ValueError, match='result_func failed'):
+        tasks.join()
+    for proc in multiprocessing.active_children():
+        proc.join(10)
+    assert not multiprocessing.active_children()
+
+
+@pytest.mark.parametrize('fail_in_child', [True, False])
+def test_failure_in_add_task(fail_in_child: bool) -> None:
+    """Failures noticed while adding a task must not be lost."""
+
+    def child(_arg: float) -> None:
+        if fail_in_child:
+            msg = 'child failed'
+            raise RuntimeError(msg)
+
+    tasks = ParallelTasks(1)
+    tasks.add_task(child, 0, _fail_result)
+    assert tasks._precvs[0].poll(10)
+    with pytest.raises((SphinxParallelError, ValueError), match='failed'):
+        tasks.add_task(_sleep, 0)
+    assert tasks._pworking == 0

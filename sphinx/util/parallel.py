@@ -110,6 +110,7 @@ class ParallelTasks:
             # shutdown other child processes on failure
             # (e.g. OSError: Failed to allocate memory)
             self.terminate()
+            raise
 
     def join(self) -> None:
         try:
@@ -137,11 +138,12 @@ class ParallelTasks:
                     raise SphinxParallelError(*result)
                 for log in logs:
                     logger.handle(log)
-                self._result_funcs.pop(tid)(self._args.pop(tid), result)
                 self._procs[tid].join()
                 self._precvs.pop(tid)
                 self._pworking -= 1
                 joined_any = True
+                # Call this last, so that the state is consistent if it raises.
+                self._result_funcs.pop(tid)(self._args.pop(tid), result)
                 break
 
         while self._precvs_waiting and self._pworking < self.nproc:
