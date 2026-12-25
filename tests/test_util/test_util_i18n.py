@@ -114,7 +114,8 @@ def test_format_date_escapes() -> None:
 def test_format_date_source_date_epoch(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv('SOURCE_DATE_EPOCH', '1439131307')
     monkeypatch.setenv('TZ', 'Asia/Tokyo')
-    time.tzset()
+    if hasattr(time, 'tzset'):  # not available on Windows
+        time.tzset()
     try:
         fmt = '%Y-%m-%d %H:%M:%S'
         for local_time in (True, False):
@@ -122,7 +123,8 @@ def test_format_date_source_date_epoch(monkeypatch: pytest.MonkeyPatch) -> None:
             assert formatted == '2015-08-09 14:41:47'
     finally:
         monkeypatch.undo()
-        time.tzset()
+        if hasattr(time, 'tzset'):
+            time.tzset()
 
 
 def test_format_date_default_is_now(monkeypatch: pytest.MonkeyPatch) -> None:
