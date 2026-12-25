@@ -11,7 +11,7 @@ from sphinx.domains import Domain
 from sphinx.locale import __
 from sphinx.transforms import SphinxTransform
 from sphinx.util import logging
-from sphinx.util.nodes import make_refnode
+from sphinx.util.nodes import copy_source_info, make_refnode
 
 if TYPE_CHECKING:
     from collections.abc import Set
@@ -67,23 +67,23 @@ class CitationDomain(Domain):
                 if docname in docnames:
                     citation_refs.add(docname)
 
+    def note_citation(self, node: nodes.citation) -> None:
+        label = node[0].astext()
+        if label in self.citations:
+            path = self.env.doc2path(self.citations[label][0])
+            logger.warning(
+                __('duplicate citation %s, other instance in %s'),
+                label,
+                path,
+                type='ref',
+                subtype='citation',
+                location=node,
+            )
+        self.citations[label] = (node['docname'], node['ids'][0], node.line)  # type: ignore[assignment]
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def note_citation_reference(self, node: pending_xref) -> None:
+        docnames = self.citation_refs.setdefault(node['reftarget'], set())
+        docnames.add(self.env.current_document.docname)
 
     def check_consistency(self) -> None:
         for name, (docname, _labelid, lineno) in self.citations.items():

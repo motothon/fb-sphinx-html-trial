@@ -92,163 +92,157 @@ def type_to_xref(
     )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def _parse_annotation(annotation: str, env: BuildEnvironment) -> list[Node]:
+    """Parse type annotation."""
+    short_literals = env.config.python_display_short_literal_types
+
+    def join(items: Iterable[list[Node]]) -> list[Node]:
+        """Concatenate the nodes of each item, separated by commas."""
+        result: list[Node] = []
+        for item in items:
+            if result:
+                result.extend((
+                    addnodes.desc_sig_punctuation('', ','),
+                    addnodes.desc_sig_space(),
+                ))
+            result.extend(item)
+        return result
+
+    def unparse(node: ast.AST) -> list[Node]:
+        if isinstance(node, ast.Attribute):
+            value = unparse(node.value)
+            if len(value) != 1 or not isinstance(value[0], nodes.Text):
+                msg = f'unsupported syntax: {node}'
+                raise SyntaxError(msg)  # not a dotted name
+            return [nodes.Text(f'{value[0]}.{node.attr}')]
+        if isinstance(node, ast.BinOp):
+            return [*unparse(node.left), *unparse(node.op), *unparse(node.right)]
+        if isinstance(node, ast.BitOr):
+            return [
+                addnodes.desc_sig_space(),
+                addnodes.desc_sig_punctuation('', '|'),
+                addnodes.desc_sig_space(),
+            ]
+        if isinstance(node, ast.Constant):
+            if node.value is Ellipsis:
+                return [addnodes.desc_sig_punctuation('', '...')]
+            if isinstance(node.value, bool):
+                return [addnodes.desc_sig_keyword('', repr(node.value))]
+            if isinstance(node.value, int):
+                return [addnodes.desc_sig_literal_number('', repr(node.value))]
+            if isinstance(node.value, str):
+                return [addnodes.desc_sig_literal_string('', repr(node.value))]
+            # handles None, which is further handled by type_to_xref later
+            # and fallback for other types that should be converted
+            return [nodes.Text(repr(node.value))]
+        if isinstance(node, ast.Expr):
+            return unparse(node.value)
+        if isinstance(node, ast.Invert):
+            return [addnodes.desc_sig_punctuation('', '~')]
+        if isinstance(node, ast.USub):
+            return [addnodes.desc_sig_punctuation('', '-')]
+        if isinstance(node, ast.List):
+            return [
+                addnodes.desc_sig_punctuation('', '['),
+                *join(map(unparse, node.elts)),
+                addnodes.desc_sig_punctuation('', ']'),
+            ]
+        if isinstance(node, ast.Module):
+            return functools.reduce(operator.iadd, map(unparse, node.body), [])
+        if isinstance(node, ast.Name):
+            return [nodes.Text(node.id)]
+        if isinstance(node, ast.Starred):
+            return [addnodes.desc_sig_operator('', '*'), *unparse(node.value)]
+        if isinstance(node, ast.Subscript):
+            name = getattr(node.value, 'id', '')
+            if name in {'Optional', 'Union'} or (short_literals and name == 'Literal'):
+                return _unparse_pep_604_annotation(node)
+            result = unparse(node.value)
+            result.append(addnodes.desc_sig_punctuation('', '['))
+            result.extend(unparse(node.slice))
+            result.append(addnodes.desc_sig_punctuation('', ']'))
+
+            # Wrap the Text nodes inside brackets by literal node if the subscript is a Literal
+            if result[0] in {'Literal', 'typing.Literal'}:
+                for i, subnode in enumerate(result[1:], start=1):
+                    if isinstance(subnode, nodes.Text):
+                        result[i] = nodes.literal('', '', subnode)
+            return result
+        if isinstance(node, ast.UnaryOp):
+            return unparse(node.op) + unparse(node.operand)
+        if isinstance(node, ast.Tuple):
+            if node.elts:
+                return join(map(unparse, node.elts))
+            return [
+                addnodes.desc_sig_punctuation('', '('),
+                addnodes.desc_sig_punctuation('', ')'),
+            ]
+        if isinstance(node, ast.Call):
+            # Call nodes can be used in Annotated type metadata,
+            # for example Annotated[str, ArbitraryTypesValidator(str, len=10)]
+            args = list(map(unparse, node.args))
+            for keyword in node.keywords:
+                arg: list[Node]
+                if keyword.arg is None:
+                    arg = [addnodes.desc_sig_operator('', '**')]
+                else:
+                    arg = [
+                        addnodes.desc_sig_name(keyword.arg, keyword.arg),
+                        addnodes.desc_sig_operator('', '='),
+                    ]
+                args.append(arg + unparse(keyword.value))
+            return [
+                *unparse(node.func),
+                addnodes.desc_sig_punctuation('', '('),
+                *join(args),
+                addnodes.desc_sig_punctuation('', ')'),
+            ]
+        msg = f'unsupported syntax: {node}'
+        raise SyntaxError(msg)  # unsupported syntax
+
+    def _unparse_pep_604_annotation(node: ast.Subscript) -> list[Node]:
+        subscript = node.slice
+
+        flattened: list[Node] = []
+        if isinstance(subscript, ast.Tuple):
+            if not subscript.elts:
+                msg = f'unsupported syntax: {node}'
+                raise SyntaxError(msg)  # there is no notation for an empty union
+            flattened.extend(unparse(subscript.elts[0]))
+            for elt in subscript.elts[1:]:
+                flattened.extend(unparse(ast.BitOr()))
+                flattened.extend(unparse(elt))
+        else:
+            # e.g. a Union[] inside an Optional[]
+            flattened.extend(unparse(subscript))
+
+        if getattr(node.value, 'id', '') == 'Optional':
+            flattened.extend(unparse(ast.BitOr()))
+            flattened.append(nodes.Text('None'))
+
+        return flattened
+
+    try:
+        tree = ast.parse(annotation, type_comments=True)
+        result: list[Node] = []
+        for node in unparse(tree):
+            if isinstance(node, nodes.literal):
+                result.append(node[0])
+            elif isinstance(node, nodes.Text) and node.strip():
+                if (
+                    result
+                    and isinstance(result[-1], addnodes.desc_sig_punctuation)
+                    and result[-1].astext() == '~'
+                ):
+                    result.pop()
+                    result.append(type_to_xref(str(node), env, suppress_prefix=True))
+                else:
+                    result.append(type_to_xref(str(node), env))
+            else:
+                result.append(node)
+        return result
+    except SyntaxError:
+        return [type_to_xref(annotation, env)]
 
 
 class _TypeParameterListParser(TokenProcessor):
@@ -393,127 +387,124 @@ class _TypeParameterListParser(TokenProcessor):
         return tok.value
 
 
+def _parse_type_list(
+    tp_list: str,
+    env: BuildEnvironment,
+    multi_line_parameter_list: bool = False,
+    trailing_comma: bool = True,
+) -> addnodes.desc_type_parameter_list:
+    """Parse a list of type parameters according to PEP 695."""
+    type_params = addnodes.desc_type_parameter_list(tp_list)
+    type_params['multi_line_parameter_list'] = multi_line_parameter_list
+    type_params['multi_line_trailing_comma'] = trailing_comma
+    # formal parameter names are interpreted as type parameter names and
+    # type annotations are interpreted as type parameter bound or constraints
+    parser = _TypeParameterListParser(tp_list)
+    parser.parse()
+    for tp_name, tp_kind, tp_default, tp_ann in parser.type_params:
+        # no positional-only or keyword-only allowed in a type parameters list
+        if tp_kind in {Parameter.POSITIONAL_ONLY, Parameter.KEYWORD_ONLY}:
+            msg = (
+                'positional-only or keyword-only parameters '
+                'are prohibited in type parameter lists'
+            )
+            raise SyntaxError(msg)
+
+        node = addnodes.desc_type_parameter()
+        if tp_kind == Parameter.VAR_POSITIONAL:
+            node += addnodes.desc_sig_operator('', '*')
+        elif tp_kind == Parameter.VAR_KEYWORD:
+            node += addnodes.desc_sig_operator('', '**')
+        node += addnodes.desc_sig_name('', tp_name)
+
+        if tp_ann is not Parameter.empty:
+            annotation = _parse_annotation(tp_ann, env)
+            node += addnodes.desc_sig_punctuation('', ':')
+            node += addnodes.desc_sig_space()
+
+            type_ann_expr = addnodes.desc_sig_name('', '', *annotation)  # type: ignore[arg-type]
+            # a type bound is ``T: U`` whereas type constraints
+            # must be enclosed with parentheses. ``T: (U, V)``
+            if tp_ann.startswith('(') and tp_ann.endswith(')'):
+                type_ann_text = type_ann_expr.astext()
+                if type_ann_text.startswith('(') and type_ann_text.endswith(')'):
+                    node += type_ann_expr
+                else:
+                    # surrounding braces are lost when using _parse_annotation()
+                    node += addnodes.desc_sig_punctuation('', '(')
+                    node += type_ann_expr  # type constraint
+                    node += addnodes.desc_sig_punctuation('', ')')
+            else:
+                node += type_ann_expr  # type bound
+
+        if tp_default is not Parameter.empty:
+            # Always surround '=' with spaces, even if there is no annotation
+            node += addnodes.desc_sig_space()
+            node += addnodes.desc_sig_operator('', '=')
+            node += addnodes.desc_sig_space()
+            node += _default_value(tp_default)
+
+        type_params += node
+    return type_params
+
+
+def _parse_arglist(
+    arglist: str,
+    env: BuildEnvironment,
+    multi_line_parameter_list: bool = False,
+    trailing_comma: bool = True,
+) -> addnodes.desc_parameterlist:
+    """Parse a list of arguments using AST parser"""
+    params = addnodes.desc_parameterlist(arglist)
+    params['multi_line_parameter_list'] = multi_line_parameter_list
+    params['multi_line_trailing_comma'] = trailing_comma
+    sig = signature_from_str(f'({arglist})')
+    last_kind = None
+    for param in sig.parameters.values():
+        if (
+            param.kind != Parameter.POSITIONAL_ONLY
+            and last_kind == Parameter.POSITIONAL_ONLY
+        ):
+            params += _positional_only_separator()
+        if param.kind == Parameter.KEYWORD_ONLY and last_kind in {
+            Parameter.POSITIONAL_OR_KEYWORD,
+            Parameter.POSITIONAL_ONLY,
+            None,
+        }:
+            params += _keyword_only_separator()
+
+        node = addnodes.desc_parameter()
+        if param.kind == Parameter.VAR_POSITIONAL:
+            node += addnodes.desc_sig_operator('', '*')
+        elif param.kind == Parameter.VAR_KEYWORD:
+            node += addnodes.desc_sig_operator('', '**')
+        node += addnodes.desc_sig_name('', param.name)
+
+        has_annotation = param.annotation is not Parameter.empty
+        if has_annotation:
+            children = _parse_annotation(param.annotation, env)
+            node += addnodes.desc_sig_punctuation('', ':')
+            node += addnodes.desc_sig_space()
+            node += addnodes.desc_sig_name('', '', *children)  # type: ignore[arg-type]
+        if param.default is not Parameter.empty:
+            if has_annotation:
+                node += addnodes.desc_sig_space()
+            node += addnodes.desc_sig_operator('', '=')
+            if has_annotation:
+                node += addnodes.desc_sig_space()
+            node += _default_value(str(param.default))
 
+        params += node
+        last_kind = param.kind
 
+    if last_kind == Parameter.POSITIONAL_ONLY:
+        params += _positional_only_separator()
 
+    return params
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def _default_value(value: str) -> nodes.inline:
+    return nodes.inline('', value, classes=['default_value'], support_smartquotes=False)
 
 
 def _positional_only_separator() -> addnodes.desc_parameter:
@@ -538,85 +529,84 @@ def _keyword_only_separator() -> addnodes.desc_parameter:
     return addnodes.desc_parameter('*', '', keyword_only_op)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def _pseudo_parse_arglist(
+    signode: desc_signature,
+    arglist: str,
+    *,
+    multi_line_parameter_list: bool = False,
+    trailing_comma: bool = True,
+    env: BuildEnvironment,
+) -> None:
+    """'Parse' a list of arguments separated by commas.
+
+    Arguments can have "optional" annotations given by enclosing them in
+    brackets.  Currently, this will split at any comma, even if it's inside a
+    string literal (e.g. default argument value).
+    """
+    paramlist = addnodes.desc_parameterlist()
+    paramlist['multi_line_parameter_list'] = multi_line_parameter_list
+    paramlist['multi_line_trailing_comma'] = trailing_comma
+    stack: list[Element] = [paramlist]
+    try:
+        for argument in arglist.split(','):
+            argument = argument.strip()
+            ends_open = 0
+            ends_close = 0
+            while argument.startswith('['):
+                stack.append(addnodes.desc_optional())
+                stack[-2] += stack[-1]
+                argument = argument[1:].strip()
+            while argument.startswith(']'):
+                stack.pop()
+                argument = argument[1:].strip()
+            while argument.endswith(']') and not argument.endswith('[]'):
+                ends_close += 1
+                argument = argument[:-1].strip()
+            while argument.endswith('['):
+                ends_open += 1
+                argument = argument[:-1].strip()
+            if argument:
+                stack[-1] += _pseudo_parse_argument(argument, env)
+            while ends_open:
+                stack.append(addnodes.desc_optional())
+                stack[-2] += stack[-1]
+                ends_open -= 1
+            while ends_close:
+                stack.pop()
+                ends_close -= 1
+        if len(stack) != 1:
+            raise IndexError  # NoQA: TRY301
+    except IndexError:
+        # if there are too few or too many elements on the stack, just give up
+        # and treat the whole argument list as one argument, discarding the
+        # already partially populated paramlist node
+        paramlist = addnodes.desc_parameterlist()
+        paramlist += addnodes.desc_parameter(arglist, arglist)
+    signode += paramlist
+
+
+def _pseudo_parse_argument(
+    argument: str, env: BuildEnvironment
+) -> addnodes.desc_parameter:
+    """Split an argument like ``name: annotation = default`` into its parts."""
+    param_with_annotation, _, default_value = argument.partition('=')
+    param_name, _, annotation = param_with_annotation.partition(':')
+
+    node = addnodes.desc_parameter()
+    node += addnodes.desc_sig_name('', param_name.strip())
+    if annotation:
+        children = _parse_annotation(annotation.strip(), env)
+        node += addnodes.desc_sig_punctuation('', ':')
+        node += addnodes.desc_sig_space()
+        node += addnodes.desc_sig_name('', '', *children)  # type: ignore[arg-type]
+    if default_value:
+        if annotation:
+            node += addnodes.desc_sig_space()
+        node += addnodes.desc_sig_operator('', '=')
+        if annotation:
+            node += addnodes.desc_sig_space()
+        node += _default_value(default_value.strip())
+    return node
 
 
 def _triplewise(iterable: Iterable[Token]) -> Iterator[tuple[Token, ...]]:

@@ -12,7 +12,7 @@ from docutils.parsers.rst import directives
 from sphinx import addnodes
 from sphinx.directives import ObjectDescription
 from sphinx.domains import Domain, ObjType
-
+from sphinx.domains.python._annotations import _pseudo_parse_arglist
 from sphinx.locale import _, __
 from sphinx.roles import XRefRole
 from sphinx.util import logging
@@ -61,206 +61,192 @@ class JSObject(ObjectDescription[tuple[str, str]]):
         #: what is displayed right before the documentation entry
         return []
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def handle_signature(self, sig: str, signode: desc_signature) -> tuple[str, str]:
+        """Breaks down construct signatures
+
+        Parses out prefix and argument list from construct definition. The
+        namespace and class will be determined by the nesting of domain
+        directives.
+        """
+        sig = sig.strip()
+        if '(' in sig and sig.endswith(')'):
+            member, _, arglist = sig.partition('(')
+            member = member.strip()
+            arglist = arglist[:-1].strip()
+        else:
+            member = sig
+            arglist = ''
+        # If construct is nested, prefix the current prefix
+        prefix = self.env.ref_context.get('js:object', None)
+        mod_name = self.env.ref_context.get('js:module')
+
+        member_prefix, _, name = member.rpartition('.')
+        if prefix and member_prefix:
+            prefix = f'{prefix}.{member_prefix}'
+        elif member_prefix:
+            prefix = member_prefix
+        fullname = f'{prefix}.{name}' if prefix else name
+
+        signode['module'] = mod_name
+        signode['object'] = prefix
+        signode['fullname'] = fullname
+
+        max_len = (
+            self.config.javascript_maximum_signature_line_length
+            or self.config.maximum_signature_line_length
+            or 0
+        )
+        multi_line_parameter_list = (
+            'single-line-parameter-list' not in self.options
+            and (len(sig) > max_len > 0)
+        )
+        trailing_comma = self.config.javascript_trailing_comma_in_multi_line_signatures
+
+        display_prefix = self.get_display_prefix()
+        if display_prefix:
+            signode += addnodes.desc_annotation('', '', *display_prefix)
+
+        actual_prefix = prefix or mod_name
+        if actual_prefix:
+            add_name = addnodes.desc_addname('', '')
+            for p in actual_prefix.split('.'):
+                add_name += addnodes.desc_sig_name(p, p)
+                add_name += addnodes.desc_sig_punctuation('.', '.')
+            signode += add_name
+        signode += addnodes.desc_name('', '', addnodes.desc_sig_name(name, name))
+        if self.has_arguments:
+            if not arglist:
+                signode += addnodes.desc_parameterlist()
+            else:
+                _pseudo_parse_arglist(
+                    signode,
+                    arglist,
+                    multi_line_parameter_list=multi_line_parameter_list,
+                    trailing_comma=trailing_comma,
+                    env=self.env,
+                )
+        return fullname, prefix  # type: ignore[return-value]
+
+    def _object_hierarchy_parts(self, sig_node: desc_signature) -> tuple[str, ...]:
+        if 'fullname' not in sig_node:
+            return ()
+        modname = sig_node.get('module')
+        fullname = sig_node['fullname']
+
+        if modname:
+            return modname, *fullname.split('.')
+        else:
+            return tuple(fullname.split('.'))
+
+    def add_target_and_index(
+        self, name_obj: tuple[str, str], sig: str, signode: desc_signature
+    ) -> None:
+        mod_name = self.env.ref_context.get('js:module', '')
+        fullname = (f'{mod_name}.' if mod_name else '') + name_obj[0]
+        node_id = make_id(self.env, self.state.document, '', fullname)
+        signode['ids'].append(node_id)
+        self.state.document.note_explicit_target(signode)
+
+        domain = self.env.domains.javascript_domain
+        domain.note_object(fullname, self.objtype, node_id, location=signode)
+
+        if 'no-index-entry' not in self.options:
+            if index_text := self.get_index_text(mod_name, name_obj):
+                self.indexnode['entries'].append((
+                    'single',
+                    index_text,
+                    node_id,
+                    '',
+                    None,
+                ))
+
+    def get_index_text(self, objectname: str, name_obj: tuple[str, str]) -> str:
+        name, obj = name_obj
+        if self.objtype in {'function', 'method'}:
+            if not obj:
+                return _('%s() (built-in function)') % name
+            return _('%s() (%s method)') % (name, obj)
+        elif self.objtype == 'class':
+            return _('%s() (class)') % name
+        elif self.objtype == 'data':
+            return _('%s (global variable or constant)') % name
+        elif self.objtype == 'attribute':
+            return _('%s (%s attribute)') % (name, obj)
+        return ''
+
+    def before_content(self) -> None:
+        """Handle object nesting before content
+
+        :py:class:`JSObject` represents JavaScript language constructs. For
+        constructs that are nestable, this method will build up a stack of the
+        nesting hierarchy so that it can be later de-nested correctly, in
+        :py:meth:`after_content`.
+
+        For constructs that aren't nestable, the stack is bypassed, and instead
+        only the most recent object is tracked. This object prefix name will be
+        removed with :py:meth:`after_content`.
+
+        The following keys are used in ``self.env.ref_context``:
+
+            js:objects
+                Stores the object prefix history. With each nested element, we
+                add the object prefix to this list. When we exit that object's
+                nesting level, :py:meth:`after_content` is triggered and the
+                prefix is removed from the end of the list.
+
+            js:object
+                Current object prefix. This should generally reflect the last
+                element in the prefix history
+        """
+        prefix = None
+        if self.names:
+            # fullname and name_prefix come from the `handle_signature` method.
+            fullname, name_prefix = self.names[-1]
+            if self.allow_nesting:
+                prefix = fullname
+            elif name_prefix:
+                prefix = name_prefix.strip('.')
+        if prefix:
+            self.env.ref_context['js:object'] = prefix
+            if self.allow_nesting:
+                objects = self.env.ref_context.setdefault('js:objects', [])
+                objects.append(prefix)
+
+    def after_content(self) -> None:
+        """Handle object de-nesting after content
+
+        If this class is a nestable object, removing the last nested class prefix
+        ends further nesting in the object.
+
+        If this class is not a nestable object, the list of classes should not
+        be altered as we didn't affect the nesting levels in
+        :py:meth:`before_content`.
+        """
+        objects = self.env.ref_context.setdefault('js:objects', [])
+        # nothing was added to the list if the signature could not be parsed
+        if self.allow_nesting and self.names:
+            with contextlib.suppress(IndexError):
+                objects.pop()
+        self.env.ref_context['js:object'] = objects[-1] if len(objects) > 0 else None
+
+    def _toc_entry_name(self, sig_node: desc_signature) -> str:
+        if not sig_node.get('_toc_parts'):
+            return ''
+
+        config = self.config
+        objtype = sig_node.parent.get('objtype')
+        if config.add_function_parentheses and objtype in {'function', 'method'}:
+            parens = '()'
+        else:
+            parens = ''
+        *parents, name = sig_node['_toc_parts']
+        if config.toc_object_entries_show_parents == 'domain':
+            return sig_node.get('fullname', name) + parens
+        if config.toc_object_entries_show_parents == 'hide':
+            return name + parens
+        if config.toc_object_entries_show_parents == 'all':
+            return '.'.join([*parents, name + parens])
+        return ''
 
 
 class JSCallable(JSObject):
@@ -303,11 +289,11 @@ class JSConstructor(JSCallable):
 
     allow_nesting = True
 
-
-
-
-
-
+    def get_display_prefix(self) -> list[Node]:
+        return [
+            addnodes.desc_sig_keyword('class', 'class'),
+            addnodes.desc_sig_space(),
+        ]
 
 
 class JSModule(SphinxDirective):
@@ -449,20 +435,20 @@ class JavaScriptDomain(Domain):
         # fullname -> docname, node_id, objtype
         return self.data.setdefault('objects', {})
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def note_object(
+        self, fullname: str, objtype: str, node_id: str, location: Any = None
+    ) -> None:
+        if fullname in self.objects:
+            docname = self.objects[fullname][0]
+            logger.warning(
+                __('duplicate %s description of %s, other %s in %s'),
+                objtype,
+                fullname,
+                objtype,
+                docname,
+                location=location,
+            )
+        self.objects[fullname] = (self.env.current_document.docname, node_id, objtype)
 
     @property
     def modules(self) -> dict[str, tuple[str, str]]:

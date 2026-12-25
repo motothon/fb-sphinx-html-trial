@@ -66,25 +66,22 @@ class MathDomain(Domain):
     def equations(self) -> dict[str, tuple[str, int]]:
         return self.data.setdefault('objects', {})  # labelid -> (docname, eqno)
 
+    def note_equation(self, docname: str, labelid: str, location: Any = None) -> None:
+        if labelid in self.equations:
+            logger.warning(
+                __('duplicate label of equation %s, other instance in %s'),
+                labelid,
+                self.equations[labelid][0],
+                type='ref',
+                subtype='equation',
+                location=location,
+            )
+        self.equations[labelid] = (docname, self.env.new_serialno('eqno') + 1)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def get_equation_number_for(self, labelid: str) -> int | None:
+        if labelid in self.equations:
+            return self.equations[labelid][1]
+        return None
 
     def clear_doc(self, docname: str) -> None:
         for equation_id, (doc, _eqno) in list(self.equations.items()):

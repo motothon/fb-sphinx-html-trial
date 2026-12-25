@@ -10,13 +10,13 @@ from docutils.parsers.rst import directives
 from sphinx import addnodes
 from sphinx.addnodes import pending_xref, pending_xref_condition
 from sphinx.directives import ObjectDescription
-from sphinx.domains.python._annotations import parse_reftarget
-
-
-
-
-
-
+from sphinx.domains.python._annotations import (
+    _parse_annotation,
+    _parse_arglist,
+    _parse_type_list,
+    _pseudo_parse_arglist,
+    parse_reftarget,
+)
 from sphinx.locale import _
 from sphinx.util import logging
 from sphinx.util.docfields import Field, GroupedField, TypedField
@@ -233,289 +233,279 @@ class PyObject(ObjectDescription[tuple[str, str]]):
 
     allow_nesting = False
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def get_signature_prefix(self, sig: str) -> Sequence[nodes.Node]:
+        """May return a prefix to put before the object name in the
+        signature.
+        """
+        return []
+
+    def needs_arglist(self) -> bool:
+        """May return true if an empty argument list is to be generated even if
+        the document contains none.
+        """
+        return False
+
+    def handle_signature(self, sig: str, signode: desc_signature) -> tuple[str, str]:
+        """Transform a Python signature into RST nodes.
+
+        Return (fully qualified name of the thing, classname if any).
+
+        If inside a class, the current class name is handled intelligently:
+        * it is stripped from the displayed name if present
+        * it is added to the full name (return value) if not present
+        """
+        m = py_sig_re.match(sig)
+        if m is None:
+            raise ValueError
+        prefix, name, tp_list, arglist, retann = m.groups()
+
+        # determine module and class name (if applicable), as well as full name
+        modname = self.options.get('module', self.env.ref_context.get('py:module'))
+        classname = self.env.ref_context.get('py:class')
+        if classname:
+            add_module = False
+            if prefix and prefix.startswith(f'{classname}.'):
+                fullname = prefix + name
+                # class name is given again in the signature
+                prefix = prefix.removeprefix(f'{classname}.')
+            elif prefix:
+                # class name is given in the signature, but different
+                # (shouldn't happen)
+                fullname = f'{classname}.{prefix}{name}'
+            else:
+                # class name is not given in the signature
+                fullname = f'{classname}.{name}'
+        else:
+            add_module = True
+            if prefix:
+                classname = prefix.rstrip('.')
+                fullname = prefix + name
+            else:
+                classname = ''
+                fullname = name
+
+        signode['module'] = modname
+        signode['class'] = classname
+        signode['fullname'] = fullname
+
+        max_len = (
+            self.config.python_maximum_signature_line_length
+            or self.config.maximum_signature_line_length
+            or 0
+        )
+
+        # determine if the function arguments (without its type parameters)
+        # should be formatted on a multiline or not by removing the width of
+        # the type parameters list (if any)
+        sig_len = len(sig)
+        tp_list_start, tp_list_end = m.span(3)
+        multi_line_parameter_list = (
+            'single-line-parameter-list' not in self.options
+            and (sig_len - (tp_list_end - tp_list_start)) > max_len > 0
+        )
+
+        # determine whether the type parameter list must be wrapped or not
+        arglist_start, arglist_end = m.span(4)
+        multi_line_type_parameter_list = (
+            'single-line-type-parameter-list' not in self.options
+            and (sig_len - (arglist_end - arglist_start)) > max_len > 0
+        )
+
+        trailing_comma = self.config.python_trailing_comma_in_multi_line_signatures
+
+        sig_prefix = self.get_signature_prefix(sig)
+        if sig_prefix:
+            if isinstance(sig_prefix, str):
+                msg = (
+                    'Python directive method get_signature_prefix()'
+                    ' must return a list of nodes.'
+                    f" Return value was '{sig_prefix}'."
+                )
+                raise TypeError(msg)
+            signode += addnodes.desc_annotation(str(sig_prefix), '', *sig_prefix)
+
+        if prefix:
+            signode += addnodes.desc_addname(prefix, prefix)
+        elif modname and add_module and self.config.add_module_names:
+            nodetext = f'{modname}.'
+            signode += addnodes.desc_addname(nodetext, nodetext)
+
+        signode += addnodes.desc_name(name, name)
+
+        if tp_list:
+            try:
+                signode += _parse_type_list(
+                    tp_list, self.env, multi_line_type_parameter_list, trailing_comma
+                )
+            except Exception as exc:
+                logger.warning(
+                    'could not parse tp_list (%r): %s', tp_list, exc, location=signode
+                )
+
+        if arglist:
+            try:
+                signode += _parse_arglist(
+                    arglist, self.env, multi_line_parameter_list, trailing_comma
+                )
+            except (SyntaxError, NotImplementedError, ValueError) as exc:
+                if isinstance(exc, SyntaxError):
+                    # this may happen if the argument list is incorrectly used
+                    # as a list of bases when documenting a class, or if it
+                    # contains optional arguments (e.g. "func(foo [, bar])")
+                    logger.debug('syntax error in arglist (%r): %s', arglist, exc)
+                else:
+                    # duplicated parameter names raise ValueError and not a SyntaxError
+                    logger.warning(
+                        'could not parse arglist (%r): %s',
+                        arglist,
+                        exc,
+                        location=signode,
+                    )
+                # fallback to the original argument list parser
+                _pseudo_parse_arglist(
+                    signode,
+                    arglist,
+                    multi_line_parameter_list=multi_line_parameter_list,
+                    trailing_comma=trailing_comma,
+                    env=self.env,
+                )
+        elif self.needs_arglist():
+            # for callables, add an empty parameter list
+            signode += addnodes.desc_parameterlist()
+
+        if retann:
+            children = _parse_annotation(retann, self.env)
+            signode += addnodes.desc_returns(retann, '', *children)
+
+        anno = self.options.get('annotation')
+        if anno:
+            signode += addnodes.desc_annotation(
+                f' {anno}', '', addnodes.desc_sig_space(), nodes.Text(anno)
+            )
+
+        return fullname, prefix
+
+    def _object_hierarchy_parts(self, sig_node: desc_signature) -> tuple[str, ...]:
+        if 'fullname' not in sig_node:
+            return ()
+        modname = sig_node.get('module')
+        fullname = sig_node['fullname']
+
+        if modname:
+            return modname, *fullname.split('.')
+        else:
+            return tuple(fullname.split('.'))
 
     def get_index_text(self, modname: str, name: tuple[str, str]) -> str:
         """Return the text for the index entry of the object."""
         msg = 'must be implemented in subclasses'
         raise NotImplementedError(msg)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def add_target_and_index(
+        self, name_cls: tuple[str, str], sig: str, signode: desc_signature
+    ) -> None:
+        modname = self.options.get('module', self.env.ref_context.get('py:module'))
+        fullname = (f'{modname}.' if modname else '') + name_cls[0]
+        node_id = make_id(self.env, self.state.document, '', fullname)
+        signode['ids'].append(node_id)
+        self.state.document.note_explicit_target(signode)
+
+        domain = self.env.domains.python_domain
+        domain.note_object(fullname, self.objtype, node_id, location=signode)
+
+        if self.objtype != 'type':
+            # py:type directive uses `canonical` option for a different purpose
+            canonical_name = self.options.get('canonical')
+            if canonical_name:
+                domain.note_object(
+                    canonical_name,
+                    self.objtype,
+                    node_id,
+                    aliased=True,
+                    location=signode,
+                )
+
+        if 'no-index-entry' not in self.options:
+            if index_text := self.get_index_text(modname, name_cls):  # type: ignore[arg-type]
+                self.indexnode['entries'].append((
+                    'single',
+                    index_text,
+                    node_id,
+                    '',
+                    None,
+                ))
+
+    def before_content(self) -> None:
+        """Handle object nesting before content
+
+        :py:class:`PyObject` represents Python language constructs. For
+        constructs that are nestable, such as a Python classes, this method will
+        build up a stack of the nesting hierarchy so that it can be later
+        de-nested correctly, in :py:meth:`after_content`.
+
+        For constructs that aren't nestable, the stack is bypassed, and instead
+        only the most recent object is tracked. This object prefix name will be
+        removed with :py:meth:`after_content`.
+        """
+        prefix = None
+        if self.names:
+            # fullname and name_prefix come from the `handle_signature` method.
+            # fullname represents the full object name that is constructed using
+            # object nesting and explicit prefixes. `name_prefix` is the
+            # explicit prefix given in a signature
+            fullname, name_prefix = self.names[-1]
+            if self.allow_nesting:
+                prefix = fullname
+            elif name_prefix:
+                prefix = name_prefix.strip('.')
+        if prefix:
+            self.env.ref_context['py:class'] = prefix
+            if self.allow_nesting:
+                classes = self.env.ref_context.setdefault('py:classes', [])
+                classes.append(prefix)
+        if 'module' in self.options:
+            modules = self.env.ref_context.setdefault('py:modules', [])
+            modules.append(self.env.ref_context.get('py:module'))
+            self.env.ref_context['py:module'] = self.options['module']
+
+    def after_content(self) -> None:
+        """Handle object de-nesting after content
+
+        If this class is a nestable object, removing the last nested class prefix
+        ends further nesting in the object.
+
+        If this class is not a nestable object, the list of classes should not
+        be altered as we didn't affect the nesting levels in
+        :py:meth:`before_content`.
+        """
+        classes = self.env.ref_context.setdefault('py:classes', [])
+        # nothing was added to the list if the signature could not be parsed
+        if self.allow_nesting and self.names:
+            with contextlib.suppress(IndexError):
+                classes.pop()
+        self.env.ref_context['py:class'] = classes[-1] if len(classes) > 0 else None
+        if 'module' in self.options:
+            modules = self.env.ref_context.setdefault('py:modules', [])
+            if modules:
+                self.env.ref_context['py:module'] = modules.pop()
+            else:
+                self.env.ref_context.pop('py:module')
+
+    def _toc_entry_name(self, sig_node: desc_signature) -> str:
+        if not sig_node.get('_toc_parts'):
+            return ''
+
+        config = self.config
+        objtype = sig_node.parent.get('objtype')
+        if config.add_function_parentheses and objtype in {'function', 'method'}:
+            parens = '()'
+        else:
+            parens = ''
+        *parents, name = sig_node['_toc_parts']
+        if config.toc_object_entries_show_parents == 'domain':
+            return sig_node.get('fullname', name) + parens
+        if config.toc_object_entries_show_parents == 'hide':
+            return name + parens
+        if config.toc_object_entries_show_parents == 'all':
+            return '.'.join([*parents, name + parens])
+        return ''
