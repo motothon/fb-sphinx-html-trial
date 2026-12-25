@@ -67,24 +67,6 @@ class CitationDomain(Domain):
                 if docname in docnames:
                     citation_refs.add(docname)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
     def check_consistency(self) -> None:
         for name, (docname, _labelid, lineno) in self.citations.items():
             if name not in self.citation_refs:

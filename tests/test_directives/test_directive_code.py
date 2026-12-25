@@ -712,6 +712,29 @@ def test_LiteralIncludeReader_lines_out_of_range(
     assert app.warning.getvalue() == ''
 
 
+@pytest.mark.sphinx('html', testroot='root')
+def test_LiteralIncludeReader_line_zero_and_lineno_match(
+    literal_inc_path: Path, app: SphinxTestApp
+) -> None:
+    # the line numbers must match the lines which are actually selected
+    options = {'lines': '0-2', 'lineno-match': True}
+    reader = LiteralIncludeReader(literal_inc_path, options, DUMMY_CONFIG)
+    content, count = reader.read()
+    assert content == '# Literally included file using Python highlighting\n\n'
+    assert count == 2
+    assert reader.lineno_start == 1
+
+
+def test_LiteralIncludeReader_diff_no_final_newline(tmp_path: Path) -> None:
+    old, new = tmp_path / 'old.txt', tmp_path / 'new.txt'
+    old.write_text('foo', encoding='utf8')
+    new.write_text('foo\nbar', encoding='utf8')
+    reader = LiteralIncludeReader(new, {'diff': old}, DUMMY_CONFIG)
+    content, count = reader.read()
+    assert content == f'--- {old}\n+++ {new}\n@@ -1 +1,2 @@\n foo\n+bar\n'
+    assert count == 5
+
+
 @pytest.mark.sphinx('html', testroot='directive-code')
 def test_literalinclude_node(app: SphinxTestApp) -> None:
     text = """\

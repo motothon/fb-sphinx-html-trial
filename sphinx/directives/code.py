@@ -75,6 +75,12 @@ def dedent_lines(
     return new_lines
 
 
+def _ensure_final_newline(lines: list[str]) -> list[str]:
+    if lines and not lines[-1].endswith('\n'):
+        return [*lines[:-1], f'{lines[-1]}\n']
+    return lines
+
+
 def container_wrapper(
     directive: SphinxDirective, literal_node: Node, caption: str
 ) -> nodes.container:
@@ -265,10 +271,15 @@ class LiteralIncludeReader:
         return ''.join(lines), len(lines)
 
     def show_diff(self, location: tuple[str, int] | None = None) -> list[str]:
-        new_lines = self.read_file(self.filename, location=location)
         old_filename = self.options['diff']
         old_lines = self.read_file(old_filename, location=location)
-        diff = unified_diff(old_lines, new_lines, str(old_filename), str(self.filename))
+        new_lines = self.read_file(self.filename, location=location)
+        diff = unified_diff(
+            _ensure_final_newline(old_lines),
+            _ensure_final_newline(new_lines),
+            str(old_filename),
+            str(self.filename),
+        )
         return list(diff)
 
     def pyobject_filter(
@@ -307,6 +318,15 @@ class LiteralIncludeReader:
                     location=location,
                 )
 
+                linelist = [i for i in linelist if 0 <= i < len(lines)]
+
+            if not linelist:
+                msg = __('Line spec %r: no lines pulled from include file %r') % (
+                    linespec,
+                    str(self.filename),
+                )
+                raise ValueError(msg)
+
             if 'lineno-match' in self.options:
                 # make sure the line list is not "disjoint".
                 first = linelist[0]
@@ -316,13 +336,7 @@ class LiteralIncludeReader:
                     msg = __('Cannot use "lineno-match" with a disjoint set of "lines"')
                     raise ValueError(msg)
 
-            lines = [lines[n] for n in linelist if 0 <= n < len(lines)]
-            if not lines:
-                msg = __('Line spec %r: no lines pulled from include file %r') % (
-                    linespec,
-                    str(self.filename),
-                )
-                raise ValueError(msg)
+            lines = [lines[n] for n in linelist]
 
         return lines
 
@@ -376,10 +390,7 @@ class LiteralIncludeReader:
     ) -> list[str]:
         append = self.options.get('append')
         if append:
-            if lines and not lines[-1].endswith('\n'):
-                # no newline at the end of the file
-                lines = [*lines[:-1], f'{lines[-1]}\n']
-            return [*lines, f'{append}\n']
+            return [*_ensure_final_newline(lines), f'{append}\n']
 
         return lines
 

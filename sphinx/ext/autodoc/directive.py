@@ -8,7 +8,6 @@ from docutils.statemachine import StringList
 from sphinx.ext.autodoc._directive_options import _AutoDocumenterOptions
 
 
-
 from sphinx.ext.autodoc._generate import _generate_directives
 
 from sphinx.util import logging
@@ -34,18 +33,6 @@ class _AutodocAttrGetter:
 
     __slots__ = ('_attr_getters',)
 
-
-
-
-
-
-
-
-
-
-
-
-
     def __repr__(self) -> str:
         return f'_AutodocAttrGetter({dict(self._attr_getters)!r})'
 
@@ -61,27 +48,8 @@ class _AutodocAttrGetter:
 class DummyOptionSpec(dict[str, 'Callable[[str], str]']):  # NoQA: FURB189
     """An option_spec allows any options."""
 
-
-
-
-
     def __getitem__(self, _key: str) -> Callable[[str], str]:
         return lambda x: x
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 class AutodocDirective(SphinxDirective):
@@ -96,90 +64,3 @@ class AutodocDirective(SphinxDirective):
     required_arguments = 1
     optional_arguments = 0
     final_argument_whitespace = True
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

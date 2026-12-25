@@ -17,9 +17,6 @@ class _Sentinel:
         object.__setattr__(sentinel, '_name', str(name))
         return sentinel
 
-
-
-
     def __setattr__(self, key: str, value: object) -> NoReturn:
         msg = f'{self._name} is immutable'
         raise AttributeError(msg)

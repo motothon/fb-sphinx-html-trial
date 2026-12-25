@@ -62,66 +62,6 @@ class VersionChange(SphinxDirective):
     option_spec: ClassVar[OptionSpec] = {}
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 class ChangeSetDomain(Domain):
     """Domain for changesets."""
 
@@ -135,20 +75,6 @@ class ChangeSetDomain(Domain):
     @property
     def changesets(self) -> dict[str, list[ChangeSet]]:
         return self.data.setdefault('changes', {})  # version -> list of ChangeSet
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
     def clear_doc(self, docname: str) -> None:
         for changes in self.changesets.values():

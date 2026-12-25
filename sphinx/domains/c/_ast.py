@@ -1913,17 +1913,6 @@ class ASTDeclaration(ASTBaseBase):
         else:
             return id_
 
-
-
-
-
-
-
-
-
-
-
-
     def describe_signature(
         self,
         signode: TextElement,

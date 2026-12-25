@@ -72,9 +72,6 @@ class _AutoDocumenterOptions:
 
     noindex: Literal[True] | None = None
 
-
-
-
     def __repr__(self) -> str:
         args = ', '.join(f'{k}={v!r}' for k, v in vars(self).items())
         return f'_AutoDocumenterOptions({args})'
@@ -84,10 +81,6 @@ class _AutoDocumenterOptions:
 
     def copy(self) -> Self:
         return self.__class__(**vars(self))
-
-
-
-
 
 
 def identity(x: Any) -> Any:
@@ -171,9 +164,6 @@ def merge_members_option(options: dict[str, Any]) -> None:
 class Options(dict[str, object]):  # NoQA: FURB189
     """A dict/attribute hybrid that returns None on nonexisting keys."""
 
-
-
-
     def copy(self) -> Options:
         return Options(super().copy())
 
@@ -182,31 +172,3 @@ class Options(dict[str, object]):  # NoQA: FURB189
             return self[name.replace('_', '-')]
         except KeyError:
             return None
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

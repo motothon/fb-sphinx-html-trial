@@ -43,7 +43,6 @@ if TYPE_CHECKING:
 from sphinx.domains.python._annotations import type_to_xref
 
 
-
 from sphinx.domains.python._object import (  # NoQA: F401
     PyField,
     PyGroupedField,
