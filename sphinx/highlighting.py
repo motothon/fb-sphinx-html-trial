@@ -180,54 +180,47 @@ class PygmentsBridge:
 
         return lexer
 
+    def highlight_block(
+        self,
+        source: str,
+        lang: str,
+        opts: dict[str, Any] | None = None,
+        force: bool = False,
+        location: Any = None,
+        **kwargs: Any,
+    ) -> str:
+        lexer = self.get_lexer(source, lang, opts, force, location)
 
+        # highlight via Pygments
+        formatter = self.get_formatter(**kwargs)
+        try:
+            hlsource = highlight(source, lexer, formatter)
+        except ErrorToken as err:
+            # this is most probably not the selected language
+            if lang == 'default':
+                # the language was not chosen by the author: don't highlight it
+                lang = 'none'
+            else:
+                logger.warning(
+                    __(
+                        'Lexing literal_block %r as "%s" resulted in an error at token: %r. '
+                        'Retrying in relaxed mode.'
+                    ),
+                    source,
+                    lang,
+                    str(err),
+                    type='misc',
+                    subtype='highlighting_failure',
+                    location=location,
+                )
+            lexer = self.get_lexer(source, lang, opts, force=True, location=location)
+            hlsource = highlight(source, lexer, formatter)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        if self.dest == 'html':
+            return hlsource
+        else:
+            # MEMO: this is done to escape Unicode chars with non-Unicode engines
+            return texescape.hlescape(hlsource, self.latex_engine)
 
     def get_stylesheet(self) -> str:
         formatter = self.get_formatter()

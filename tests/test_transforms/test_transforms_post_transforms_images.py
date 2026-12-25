@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
+import pytest
 from docutils import nodes
 
 from sphinx.transforms.post_transforms.images import ImageConverter
 from sphinx.util.docutils import new_document
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 WEBP_DATA = (
     b'RIFF\xa8\x01\x00\x00WEBPVP8X\n\x00\x00\x00'
@@ -46,3 +51,49 @@ def test_guess_mimetype_webp(tmp_path):
     tmp_path.joinpath(file_dat).write_bytes(WEBP_DATA)
     image = nodes.image(uri=file_dat, candidates={'*': file_dat})
     assert converter.guess_mimetypes(image) == ['image/webp']
+
+
+@pytest.mark.parametrize(
+    ('candidates', 'supported', 'available', 'expected'),
+    [
+        # the builder does not support the image, but the converted one
+        ({'*': 'img.svg'}, ['image/png'], True, True),
+        ({'image/svg+xml': 'img.svg'}, ['image/png'], True, True),
+        ({'*': 'img.svg'}, ['image/png'], False, False),
+        # no conversion is needed
+        ({'*': 'img.svg'}, ['image/svg+xml', 'image/png'], True, False),
+        # no conversion rule
+        ({'*': 'img.gif'}, ['image/png'], True, False),
+        ({'*': 'img.svg'}, ['application/pdf'], True, False),
+        # the builder does not handle images
+        ({'*': 'img.svg'}, [], True, False),
+        # remote images
+        ({'?': 'https://example.com/img.svg'}, ['image/png'], True, False),
+    ],
+)
+def test_image_converter_match(
+    tmp_path: Path,
+    candidates: dict[str, str],
+    supported: list[str],
+    available: bool,
+    expected: bool,
+) -> None:
+    class Converter(ImageConverter):
+        conversion_rules = [('image/svg+xml', 'image/png')]
+        calls = 0
+
+        def is_available(self) -> bool:
+            type(self).calls += 1
+            return available
+
+    document = new_document('<source>')
+    document.settings.env = SimpleNamespace(
+        srcdir=tmp_path,
+        _builder_cls=SimpleNamespace(supported_image_types=supported),
+    )
+    image = nodes.image(uri=next(iter(candidates.values())), candidates=candidates)
+    assert Converter(document).match(image) is expected
+    assert Converter(document).match(image) is expected
+    # the availability is checked at most once in the build
+    assert Converter.calls <= 1
+    assert ImageConverter.available is None

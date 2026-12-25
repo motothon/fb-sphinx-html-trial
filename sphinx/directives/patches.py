@@ -173,30 +173,31 @@ class MathDirective(SphinxDirective):
         self.add_target(ret)
         return ret
 
+    def add_target(self, ret: list[Node]) -> None:
+        node = cast('nodes.math_block', ret[0])
+        docname = self.env.current_document.docname
 
+        # assign label automatically if math_number_all enabled
+        if node['label'] == '' or (  # NoQA: PLC1901
+            self.config.math_number_all and not node['label']
+        ):
+            seq = self.env.new_serialno('sphinx.ext.math#equations')
+            node['label'] = f'{docname}:{seq}'
 
+        # no targets and numbers are needed
+        if not node['label']:
+            return
 
+        # register label to domain
+        domain = self.env.domains.math_domain
+        domain.note_equation(docname, node['label'], location=node)
+        node['number'] = domain.get_equation_number_for(node['label'])
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        # add target node
+        node_id = make_id('equation-%s' % node['label'])
+        target = nodes.target('', '', ids=[node_id])
+        self.state.document.note_explicit_target(target)
+        ret.insert(0, target)
 
 
 class Rubric(SphinxDirective):
@@ -213,15 +214,15 @@ class Rubric(SphinxDirective):
         'heading-level': lambda c: directives.choice(c, ('1', '2', '3', '4', '5', '6')),
     }
 
-
-
-
-
-
-
-
-
-
+    def run(self) -> list[Node]:
+        options = _normalize_options(self.options)
+        if 'heading-level' in options:
+            options['heading-level'] = int(options['heading-level'])
+        rubric_text = self.arguments[0]
+        textnodes, messages = self.parse_inline(rubric_text)
+        rubric = nodes.rubric(rubric_text, '', *textnodes, **options)
+        self.add_name(rubric)
+        return [rubric, *messages]
 
 
 def setup(app: Sphinx) -> ExtensionMetadata:

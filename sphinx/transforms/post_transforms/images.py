@@ -16,7 +16,7 @@ from sphinx.transforms import SphinxTransform
 from sphinx.util import logging, requests
 from sphinx.util._pathlib import _StrPath
 from sphinx.util.http_date import epoch_to_rfc1123, rfc1123_to_epoch
-from sphinx.util.images import get_image_extension, parse_data_uri
+from sphinx.util.images import get_image_extension, guess_mimetype, parse_data_uri
 from sphinx.util.osutil import ensuredir
 
 if TYPE_CHECKING:
@@ -207,29 +207,21 @@ class ImageConverter(BaseImageConverter):
     #:     ]
     conversion_rules: list[tuple[str, str]] = []
 
+    def match(self, node: nodes.image) -> bool:
+        supported_image_types = self.env._builder_cls.supported_image_types
+        mimetypes = set(self.guess_mimetypes(node))
+        if mimetypes.intersection(supported_image_types):
+            # The builder supports the image; no need to convert
+            return False
+        try:
+            self.get_conversion_rule(node)
+        except ValueError:
+            return False
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        if self.available is None:
+            # store the value to the class variable to share it during the build
+            self.__class__.available = self.is_available()
+        return bool(self.available)
 
     def get_conversion_rule(self, node: nodes.image) -> tuple[str, str]:
         for candidate in self.guess_mimetypes(node):

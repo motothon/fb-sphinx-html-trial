@@ -11,6 +11,7 @@ from docutils import nodes
 
 from sphinx.config import Config
 from sphinx.directives.code import LiteralIncludeReader
+from sphinx.testing import restructuredtext
 from sphinx.testing.util import etree_parse
 
 if TYPE_CHECKING:
@@ -631,3 +632,156 @@ Fourth line"""
     assert codeblocks[3].astext() == text_2_indent
     assert codeblocks[4].astext() == text_4_indent
     assert codeblocks[5].astext() == text_0_indent
+
+
+@pytest.mark.parametrize(
+    ('option1', 'option2'), LiteralIncludeReader.INVALID_OPTIONS_PAIR
+)
+def test_LiteralIncludeReader_invalid_option_pairs(
+    literal_inc_path: Path, option1: str, option2: str
+) -> None:
+    options = {option1: '1', option2: '1'}
+    with pytest.raises(
+        ValueError, match=f'Cannot use both "{option1}" and "{option2}" options'
+    ):
+        LiteralIncludeReader(literal_inc_path, options, DUMMY_CONFIG)
+
+
+def test_LiteralIncludeReader_unreadable_file(tmp_path: Path) -> None:
+    reader = LiteralIncludeReader(tmp_path / 'missing.py', {}, DUMMY_CONFIG)
+    with pytest.raises(OSError, match='not found or reading it failed'):
+        reader.read()
+
+    path = tmp_path / 'latin1.txt'
+    path.write_bytes('café\n'.encode('latin-1'))
+    reader = LiteralIncludeReader(path, {}, DUMMY_CONFIG)
+    with pytest.raises(UnicodeError, match="Encoding 'utf-8-sig' used for reading"):
+        reader.read()
+
+    reader = LiteralIncludeReader(path, {'encoding': 'latin-1'}, DUMMY_CONFIG)
+    assert reader.read() == ('café\n', 1)
+
+
+def test_LiteralIncludeReader_pyobject_not_found(literal_inc_path: Path) -> None:
+    reader = LiteralIncludeReader(literal_inc_path, {'pyobject': 'Baz'}, DUMMY_CONFIG)
+    with pytest.raises(ValueError, match="Object named 'Baz' not found"):
+        reader.read()
+
+
+def test_LiteralIncludeReader_end_before_first_line_only(tmp_path: Path) -> None:
+    # end-before ignores the first line, so there is no other match here
+    path = tmp_path / 'target.txt'
+    path.write_text('marker\nbody\n', encoding='utf8')
+    reader = LiteralIncludeReader(path, {'end-before': 'marker'}, DUMMY_CONFIG)
+    with pytest.raises(ValueError, match='end-before pattern not found: marker'):
+        reader.read()
+
+    # end-at does match the first line
+    reader = LiteralIncludeReader(path, {'end-at': 'marker'}, DUMMY_CONFIG)
+    assert reader.read() == ('marker\n', 1)
+
+
+@pytest.mark.parametrize('newline', ['', '\n'])
+def test_LiteralIncludeReader_append_no_final_newline(
+    tmp_path: Path, newline: str
+) -> None:
+    path = tmp_path / 'target.txt'
+    path.write_text(f'body{newline}', encoding='utf8')
+    reader = LiteralIncludeReader(path, {'append': 'tail'}, DUMMY_CONFIG)
+    assert reader.read() == ('body\ntail\n', 2)
+
+
+@pytest.mark.sphinx('html', testroot='root')
+def test_LiteralIncludeReader_lines_out_of_range(
+    literal_inc_path: Path, app: SphinxTestApp
+) -> None:
+    # line 0 does not exist, and must not select the last line of the file
+    for lines in ('0,1', '1,14'):
+        reader = LiteralIncludeReader(literal_inc_path, {'lines': lines}, DUMMY_CONFIG)
+        content, count = reader.read()
+        assert content == '# Literally included file using Python highlighting\n'
+        assert count == 1
+        assert (
+            f"line number spec is out of range(1-13): '{lines}'"
+        ) in app.warning.getvalue()
+
+    # the boundary is not out of range
+    app.warning.truncate(0)
+    reader = LiteralIncludeReader(literal_inc_path, {'lines': '13'}, DUMMY_CONFIG)
+    assert reader.read() == ('def bar(): pass\n', 1)
+    assert app.warning.getvalue() == ''
+
+
+@pytest.mark.sphinx('html', testroot='directive-code')
+def test_literalinclude_node(app: SphinxTestApp) -> None:
+    text = """\
+.. literalinclude:: literal.inc
+   :language: python
+   :lines: 5-6
+   :lineno-match:
+   :emphasize-lines: 2,3
+   :caption:
+   :name: my-code
+"""
+    doctree = restructuredtext.parse(app, text, 'index')
+    container = doctree[0]
+    assert isinstance(container, nodes.container)
+    assert container['literal_block'] is True
+    assert container['classes'] == ['literal-block-wrapper']
+    assert container['names'] == ['my-code']
+
+    # an empty caption means the filename
+    caption, literal = container
+    assert isinstance(caption, nodes.caption)
+    assert caption.astext() == 'literal.inc'
+
+    assert isinstance(literal, nodes.literal_block)
+    assert literal.astext() == literal.rawsource == 'class Foo:\n    pass\n'
+    assert literal['source'] == str(app.srcdir / 'literal.inc')
+    assert literal['language'] == 'python'
+    assert literal['linenos'] is True
+    assert literal['highlight_args'] == {'hl_lines': [2], 'linenostart': 5}
+    warnings = app.warning.getvalue()
+    assert "line number spec is out of range(1-2): '2,3'" in warnings
+    assert app.srcdir / 'literal.inc' in app.env.dependencies['index']
+
+
+@pytest.mark.sphinx('html', testroot='directive-code')
+def test_literalinclude_diff_node(app: SphinxTestApp) -> None:
+    text = '.. literalinclude:: /literal.inc\n   :diff: literal-diff.inc\n'
+    doctree = restructuredtext.parse(app, text, 'index')
+    literal = next(doctree.findall(nodes.literal_block))
+    assert literal['language'] == 'udiff'
+    assert '-    def baz(self):\n+    def baz():\n' in literal.astext()
+    # both files trigger a rebuild
+    assert app.env.dependencies['index'] == {
+        app.srcdir / 'literal.inc',
+        app.srcdir / 'literal-diff.inc',
+    }
+
+
+@pytest.mark.sphinx('html', testroot='directive-code')
+def test_literalinclude_errors(app: SphinxTestApp) -> None:
+    text = '.. literalinclude:: missing.inc\n\nThe next paragraph.\n'
+    doctree = restructuredtext.parse(app, text, 'index')
+    assert "missing.inc' not found or reading it failed" in app.warning.getvalue()
+    assert not list(doctree.findall(nodes.literal_block))
+    assert doctree[-1].astext() == 'The next paragraph.'
+
+
+@pytest.mark.sphinx('dummy', testroot='directive-code', freshenv=True)
+def test_literalinclude_file_insertion_disabled(app: SphinxTestApp) -> None:
+    app.env.settings['file_insertion_enabled'] = False
+    app.build(filenames=[app.srcdir / 'linenos.rst'])
+    doctree = app.env.get_doctree('linenos')
+    assert not list(doctree.findall(nodes.literal_block))
+    assert 'File insertion disabled' in app.warning.getvalue()
+
+
+@pytest.mark.sphinx('html', testroot='directive-code')
+def test_code_block_invalid_caption(app: SphinxTestApp) -> None:
+    # a caption must be parsed into something
+    text = '.. code-block:: python\n   :caption: .. unknown::\n\n   pass\n'
+    doctree = restructuredtext.parse(app, text, 'index')
+    assert not list(doctree.findall(nodes.literal_block))
+    assert 'Invalid caption: ' in app.warning.getvalue()

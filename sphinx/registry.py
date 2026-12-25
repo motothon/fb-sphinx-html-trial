@@ -461,8 +461,9 @@ class SphinxComponentRegistry:
     ) -> None:
         self.autodoc_attrgetters[typ] = attrgetter
 
-
-
+    def add_css_files(self, filename: str, **attributes: Any) -> None:
+        logger.debug('[app] adding css_file: %r, %r', filename, attributes)
+        self.css_files.append((filename, attributes))
 
     def add_js_file(self, filename: str | None, **attributes: Any) -> None:
         logger.debug('[app] adding js_file: %r, %r', filename, attributes)
