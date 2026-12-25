@@ -62,9 +62,9 @@ class InventoryFile:
         msg = f'invalid inventory header: {format_line.decode()}'
         raise ValueError(msg)
 
-
-
-
+    @classmethod
+    def load(cls, stream: _SupportsRead, uri: str, joinfunc: _JoinFunc) -> Inventory:
+        return cls.loads(stream.read(), uri=uri).data
 
     @classmethod
     def _loads_v1(cls, lines: Sequence[str], *, uri: str) -> _Inventory:

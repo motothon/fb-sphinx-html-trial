@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import abc
 import ast
 import datetime
 import enum
 import functools
 import types
 from inspect import Parameter
-from typing import Callable, List, Optional, Union  # NoQA: UP035
+from typing import Callable, Generic, List, Optional, TypeVar, Union  # NoQA: UP035
 
 import pytest
 
@@ -992,3 +993,70 @@ def test_is_builtin_class_method() -> None:
     assert not inspect.is_builtin_class_method(
         ObjectWithMroAttr([1, 2, 3]), 'still does not crash'
     )
+
+
+def test_getorigbases() -> None:
+    T = TypeVar('T')
+
+    class Base(Generic[T]):
+        pass
+
+    class Derived(Base[int]):
+        pass
+
+    class Plain(Derived):
+        pass
+
+    assert inspect.getorigbases(Base) == (Generic[T],)  # type: ignore[index]
+    assert inspect.getorigbases(Derived) == (Base[int],)
+    # do not return the original bases of a parent class
+    assert inspect.getorigbases(Plain) is None
+    assert inspect.getorigbases(Derived()) is None
+
+    Plain.__orig_bases__ = ()  # type: ignore[attr-defined]
+    assert inspect.getorigbases(Plain) is None
+
+
+def test_isabstractmethod() -> None:
+    class Foo(abc.ABC):
+        @abc.abstractmethod
+        def abstract(self):
+            pass
+
+        @property
+        @abc.abstractmethod
+        def prop(self):
+            pass
+
+        def concrete(self):
+            return 1
+
+    assert inspect.isabstractmethod(Foo.abstract)
+    assert inspect.isabstractmethod(Foo.__dict__['prop'])
+    assert not inspect.isabstractmethod(Foo.concrete)
+    assert not inspect.isabstractmethod(None)
+
+    class Dynamic:
+        def __getattr__(self, name):
+            return 'truthy'
+
+    # only an actual ``True`` counts (e.g. not a mock object)
+    assert not inspect.isabstractmethod(Dynamic())
+
+
+def test_is_singledispatch() -> None:
+    @functools.singledispatch
+    def func(arg):
+        pass
+
+    class Foo:
+        @functools.singledispatchmethod
+        def meth(self, arg):
+            pass
+
+    assert inspect.is_singledispatch_function(func)
+    assert not inspect.is_singledispatch_function(Foo.__dict__['meth'])
+    assert not inspect.is_singledispatch_function(test_is_singledispatch)
+
+    assert inspect.is_singledispatch_method(Foo.__dict__['meth'])
+    assert not inspect.is_singledispatch_method(func)

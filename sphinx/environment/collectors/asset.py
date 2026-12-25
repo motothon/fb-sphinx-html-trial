@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import os.path
 from glob import glob
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -14,8 +13,11 @@ from sphinx import addnodes
 from sphinx.environment.collectors import EnvironmentCollector
 from sphinx.locale import __
 from sphinx.util import logging
-
-
+from sphinx.util.i18n import (
+    get_image_filename_for_language,
+    search_image_for_language,
+)
+from sphinx.util.images import guess_mimetype
 from sphinx.util.osutil import _relative_path
 
 if TYPE_CHECKING:
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
 
     from sphinx.application import Sphinx
     from sphinx.environment import BuildEnvironment
+    from sphinx.util._pathlib import _StrPath
     from sphinx.util.typing import ExtensionMetadata
 
 logger = logging.getLogger(__name__)
@@ -104,34 +107,34 @@ class ImageCollector(EnvironmentCollector):
                     continue
                 app.env.images.add_file(docname, imgpath)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def collect_candidates(
+        self,
+        srcdir: _StrPath,
+        imgpath: str,
+        candidates: dict[str, str],
+        node: Node,
+    ) -> None:
+        globbed: dict[str, list[str]] = {}
+        for filename in glob(imgpath):  # NoQA: PTH207
+            new_imgpath = _relative_path(Path(filename), srcdir)
+            try:
+                mimetype = guess_mimetype(filename)
+            except OSError as err:
+                logger.warning(
+                    __('image file %s not readable: %s'),
+                    filename,
+                    err,
+                    location=node,
+                    type='image',
+                    subtype='not_readable',
+                )
+                continue
+            if mimetype is None:
+                mimetype = 'image/x-' + new_imgpath.suffix[1:]
+            globbed.setdefault(mimetype, []).append(new_imgpath.as_posix())
+        for mimetype, files in globbed.items():
+            # select the most similar (i.e. shortest) filename
+            candidates.setdefault(mimetype, min(files, key=lambda f: (len(f), f)))
 
 
 class DownloadFileCollector(EnvironmentCollector):
@@ -140,14 +143,14 @@ class DownloadFileCollector(EnvironmentCollector):
     def clear_doc(self, app: Sphinx, env: BuildEnvironment, docname: str) -> None:
         env.dlfiles.purge_doc(docname)
 
-
-
-
-
-
-
-
-
+    def merge_other(
+        self,
+        app: Sphinx,
+        env: BuildEnvironment,
+        docnames: Set[str],
+        other: BuildEnvironment,
+    ) -> None:
+        env.dlfiles.merge_other(docnames, other.dlfiles)
 
     def process_doc(self, app: Sphinx, doctree: nodes.document) -> None:
         """Process downloadable file paths."""

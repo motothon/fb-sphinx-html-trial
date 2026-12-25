@@ -14,7 +14,7 @@ from docutils import nodes
 from sphinx import addnodes
 from sphinx.locale import __
 from sphinx.util import logging
-
+from sphinx.util.nodes import get_node_line
 
 if TYPE_CHECKING:
     from typing import TypeAlias, TypeVar
@@ -361,18 +361,18 @@ class DocFieldTransformer:
             if isinstance(child, nodes.field_list):
                 self.transform(child)
 
+    def transform(self, node: nodes.field_list) -> None:
+        """Transform a single field list *node*."""
+        entries: list[nodes.field | _EntriesTriple] = []
+        types: dict[str, _FieldTypes] = {}
+        group_indices: dict[str, int] = {}
 
+        # step 1: traverse all fields and collect field types and content
+        for field in cast('list[nodes.field]', node):
+            self._transform_step_1(field, entries, types, group_indices)
 
-
-
-
-
-
-
-
-
-
-
+        new_list = self._transform_step_2(entries, types)
+        node.replace_self(new_list)
 
     def _transform_step_1(
         self,

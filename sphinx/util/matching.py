@@ -91,25 +91,22 @@ DOTFILES = Matcher(['**/.*'])
 _pat_cache: dict[str, re.Pattern[str]] = {}
 
 
+def patmatch(name: str, pat: str) -> re.Match[str] | None:
+    """Return if name matches the regular expression (pattern)
+    ``pat``. Adapted from fnmatch module.
+    """
+    if pat not in _pat_cache:
+        _pat_cache[pat] = re.compile(_translate_pattern(pat))
+    return _pat_cache[pat].match(name)
 
 
+def patfilter(names: Iterable[str], pat: str) -> list[str]:
+    """Return the subset of the list ``names`` that match
+    the regular expression (pattern) ``pat``.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    Adapted from fnmatch module.
+    """
+    return [name for name in names if patmatch(name, pat)]
 
 
 def get_matching_files(

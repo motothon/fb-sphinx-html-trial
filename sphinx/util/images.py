@@ -65,22 +65,21 @@ def guess_mimetype(
 ) -> str | None: ...
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+def guess_mimetype(
+    filename: PathLike[str] | str,
+    default: str | None = None,
+) -> str | None:
+    """Guess the MIME type of an image from its extension, or else its content."""
+    filename = Path(filename)
+    ext = filename.suffix.lower()
+    if ext in mime_suffixes:
+        return mime_suffixes[ext]
+    if filename.exists():
+        try:
+            return f'image/{_image_type_from_file(filename)}'
+        except ValueError:
+            pass
+    return default
 
 
 def get_image_extension(mimetype: str) -> str | None:

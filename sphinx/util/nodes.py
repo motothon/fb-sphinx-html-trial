@@ -99,32 +99,32 @@ class NodeMatcher(Generic[N]):
             yield cast('N', found)
 
 
+def get_full_module_name(node: Node) -> str:
+    """Return full module dotted path like: 'docutils.nodes.paragraph'
+
+    :param nodes.Node node: target node
+    :return: full module dotted path
+    """
+    return f'{node.__module__}.{node.__class__.__name__}'
 
 
+def repr_domxml(node: Node, length: int = 80) -> str:
+    """Return DOM XML representation of the specified node like:
+    '<paragraph translatable="False"><inline classes="versionadded">Added in...'
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    :param nodes.Node node: target node
+    :param int length:
+       length of return value to be striped. if false-value is specified, repr_domxml
+       returns full of DOM XML representation.
+    :return: DOM XML representation
+    """
+    try:
+        text = node.asdom().toxml()
+    except Exception:
+        text = str(node)
+    if length and len(text) > length:
+        text = text[:length] + '...'
+    return text
 
 
 def apply_source_workaround(node: Element) -> None:
@@ -349,20 +349,20 @@ def extract_messages(doctree: Element) -> Iterable[tuple[Element, str]]:
             yield node, msg  # type: ignore[misc]
 
 
+def get_node_source(node: Element) -> str:
+    for pnode in traverse_parent(node):
+        if pnode.source:
+            return pnode.source
+    msg = 'node source not found'
+    raise ValueError(msg)
 
 
-
-
-
-
-
-
-
-
-
-
-
-
+def get_node_line(node: Element) -> int:
+    for pnode in traverse_parent(node):
+        if pnode.line:
+            return pnode.line
+    msg = 'node line not found'
+    raise ValueError(msg)
 
 
 def traverse_parent(node: Element, cls: Any = None) -> Iterable[Element]:
@@ -420,67 +420,62 @@ def clean_astext(node: Element) -> str:
     return node.astext()
 
 
-
-
-
-
-
-
+def split_explicit_title(text: str) -> tuple[bool, str, str]:
+    """Split role content into title and target, if given."""
+    if match := explicit_title_re.match(text):
+        return True, match.group(1), match.group(2)
+    return False, text, text
 
 
 indextypes = ['single', 'pair', 'double', 'triple', 'see', 'seealso']
 
 
+def process_index_entry(
+    entry: str,
+    targetid: str,
+) -> list[tuple[str, str, str, str, str | None]]:
+    """Parse an index *entry* into ``(type, value, target ID, main, key)`` tuples."""
+    from sphinx.domains.python import pairindextypes
 
+    entry = entry.strip()
+    shorthand = entry
+    main = ''
+    if entry.startswith('!'):
+        main = 'main'
+        entry = entry[1:].lstrip()
 
+    index_type, colon, value = entry.partition(':')
+    value = value.strip()
+    if colon and index_type in pairindextypes:
+        value = f'{pairindextypes[index_type]}; {value}'
+        # xref RemovedInSphinx90Warning
+        logger.warning(
+            __(
+                '%r is deprecated for index entries (from entry %r). '
+                "Use 'pair: %s' instead."
+            ),
+            index_type,
+            entry,
+            value,
+            type='index',
+        )
+        return [('pair', value, targetid, main, None)]
+    if colon and index_type in indextypes:
+        if index_type == 'double':
+            index_type = 'pair'
+        return [(index_type, value, targetid, main, None)]
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    # shorthand notation for single entries
+    index_entries: list[tuple[str, str, str, str, str | None]] = []
+    for value in shorthand.split(','):
+        value = value.strip()
+        main = ''
+        if value.startswith('!'):
+            main = 'main'
+            value = value[1:].lstrip()
+        if value:
+            index_entries.append(('single', value, targetid, main, None))
+    return index_entries
 
 
 def inline_all_toctrees(
@@ -687,10 +682,11 @@ def set_role_source_info(inliner: Inliner, lineno: int, node: Node) -> None:
     node.source, node.line = gsal(lineno)
 
 
-
-
-
-
+def copy_source_info(src: Element, dst: Element) -> None:
+    with contextlib.suppress(ValueError):
+        dst.source = get_node_source(src)
+    with contextlib.suppress(ValueError):
+        dst.line = get_node_line(src)
 
 
 NON_SMARTQUOTABLE_PARENT_NODES = (
@@ -728,17 +724,17 @@ def process_only_nodes(document: Node, tags: Tags) -> None:
             node.replace_self(nodes.comment())
 
 
-
-
-
-
-
-
-
-
-
-
-
+def _only_node_keep_children(node: addnodes.only, tags: Tags) -> bool:
+    """Keep children if tags match or error."""
+    try:
+        return tags.eval_condition(node['expr'])
+    except Exception as err:
+        logger.warning(
+            __('exception while evaluating only directive expression: %s'),
+            err,
+            location=node,
+        )
+        return True
 
 
 def _copy_except__document(el: Element) -> Element:

@@ -86,3 +86,19 @@ def test_parse_data_uri() -> None:
     )
     with pytest.raises(ValueError, match=r'malformed data URI'):
         parse_data_uri(uri)
+
+
+def test_guess_mimetype_by_content(rootdir: Path, tmp_path: Path) -> None:
+    # files with an unknown extension are identified by their content
+    image = tmp_path / 'image'
+    image.write_bytes((rootdir / 'test-root' / PNG_FILENAME).read_bytes())
+    assert guess_mimetype(image) == 'image/png'
+    assert guess_mimetype(image, default='*') == 'image/png'
+
+    image.write_bytes(b'<svg xmlns="http://www.w3.org/2000/svg"/>')
+    assert guess_mimetype(image) == 'image/svg+xml'
+
+    text = tmp_path / 'text'
+    text.write_bytes(b'')
+    assert guess_mimetype(text) is None
+    assert guess_mimetype(text, default='*') == '*'

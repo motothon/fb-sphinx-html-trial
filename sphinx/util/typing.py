@@ -190,37 +190,32 @@ if TYPE_CHECKING:
     _ExtensionSetupFunc: TypeAlias = Callable[[Sphinx], ExtensionMetadata]  # NoQA: PYI047 (false positive)
 
 
+def get_type_hints(
+    obj: Any,
+    globalns: dict[str, Any] | None = None,
+    localns: dict[str, Any] | None = None,
+    include_extras: bool = False,
+) -> dict[str, Any]:
+    """Return a dictionary containing type hints for a function, method, module or class
+    object.
 
+    This is a simple wrapper of `typing.get_type_hints()` that does not raise an error on
+    runtime.
+    """
+    from sphinx.util.inspect import safe_getattr  # lazy loading
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    try:
+        return typing.get_type_hints(
+            obj, globalns, localns, include_extras=include_extras
+        )
+    except (AttributeError, NameError, TypeError):
+        # Failed to evaluate a forward reference (e.g. a name that is only imported
+        # if ``TYPE_CHECKING`` is true), or *obj* is not supported.
+        # Fall back to the unevaluated annotations.
+        return safe_getattr(obj, '__annotations__', {})
+    except KeyError:
+        # a broken class found (refs: https://github.com/sphinx-doc/sphinx/issues/8084)
+        return {}
 
 
 def is_system_TypeVar(typ: Any) -> bool:

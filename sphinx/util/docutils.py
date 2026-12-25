@@ -130,9 +130,9 @@ def register_role(name: str, role: RoleFunction) -> None:
     roles.register_local_role(name, role)  # type: ignore[arg-type]
 
 
-
-
-
+def unregister_role(name: str) -> None:
+    """Unregister a role from docutils."""
+    roles._roles.pop(name, None)  # type: ignore[attr-defined]
 
 
 def is_node_registered(node: type[Element]) -> bool:
@@ -426,22 +426,21 @@ class NullReporter(Reporter):
         super().__init__('', 999, 4)
 
 
+@contextmanager
+def switch_source_input(state: State[list[str]], content: StringList) -> Iterator[None]:
+    """Switch current source input of state temporarily."""
+    reporter = state.memo.reporter  # type: ignore[attr-defined]
+    # remember the original ``get_source_and_line()`` method
+    get_source_and_line = reporter.get_source_and_line
+    try:
+        # replace it by one that looks up positions in *content*
+        state_machine: StateMachine[None] = StateMachine([], None)  # type: ignore[arg-type]
+        state_machine.input_lines = content
+        reporter.get_source_and_line = state_machine.get_source_and_line
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        yield
+    finally:
+        reporter.get_source_and_line = get_source_and_line
 
 
 class SphinxFileOutput(FileOutput):
@@ -810,28 +809,28 @@ class SphinxTranslator(nodes.NodeVisitor):
 __document_cache__: tuple[Values, Reporter]
 
 
+def new_document(source_path: str, settings: Any = None) -> nodes.document:
+    """Return a new empty document object.  This is an alternative of docutils'.
 
+    This is a simple wrapper for ``docutils.utils.new_document()``.  It
+    caches the result of docutils' and use it on second call for instantiation.
+    This makes an instantiation of document nodes much faster.
+    """
+    global __document_cache__  # NoQA: PLW0603
+    try:
+        cached_settings, reporter = __document_cache__
+    except NameError:
+        doc = docutils.utils.new_document(source_path)
+        __document_cache__ = cached_settings, reporter = doc.settings, doc.reporter
 
+    if settings is None:
+        # Make a copy of the cached settings to accelerate instantiation
+        settings = copy(cached_settings)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    # Create a new instance of nodes.document using the cached reporter
+    document = nodes.document(settings, reporter, source=source_path)
+    document.note_source(source_path, -1)
+    return document
 
 
 def _parse_str_to_doctree(

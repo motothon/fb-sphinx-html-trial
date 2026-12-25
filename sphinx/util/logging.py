@@ -151,8 +151,8 @@ class SphinxLoggerAdapter(logging.LoggerAdapter[logging.Logger]):
 
         return msg, kwargs
 
-
-
+    def handle(self, record: logging.LogRecord) -> None:
+        self.logger.handle(record)
 
     def warning(  # type: ignore[override]
         self,

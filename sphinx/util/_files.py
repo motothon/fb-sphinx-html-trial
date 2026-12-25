@@ -68,19 +68,18 @@ class DownloadFiles(dict[Path, tuple[set[str], _StrPath]]):  # NoQA: FURB189
                    Hence don't hack this directly.
     """
 
+    def add_file(self, docname: str, filename: str | os.PathLike[str]) -> _StrPath:
+        filename = Path(filename)
+        if filename not in self:
+            # use the digest of the path as a directory name to avoid collisions
+            digest = hashlib.md5(
+                filename.as_posix().encode(), usedforsecurity=False
+            ).hexdigest()
+            self[filename] = (set(), _StrPath(digest, filename.name))
 
-
-
-
-
-
-
-
-
-
-
-
-
+        docnames, dest = self[filename]
+        docnames.add(docname)
+        return dest
 
     def purge_doc(self, docname: str) -> None:
         for filename, (docs, _dest) in list(self.items()):
@@ -88,8 +87,9 @@ class DownloadFiles(dict[Path, tuple[set[str], _StrPath]]):  # NoQA: FURB189
             if not docs:
                 del self[filename]
 
-
-
-
-
-
+    def merge_other(
+        self, docnames: Set[str], other: dict[Path, tuple[set[str], _StrPath]]
+    ) -> None:
+        for filename, (docs, _dest) in other.items():
+            for docname in docs & set(docnames):
+                self.add_file(docname, filename)
