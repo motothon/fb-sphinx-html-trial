@@ -154,6 +154,23 @@ class MockFinder(MetaPathFinder):
             sys.modules.pop(modname, None)
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 def ismockmodule(subject: Any) -> TypeIs[_MockModule]:
     """Check if the object is a mocked module."""
     return isinstance(subject, _MockModule)

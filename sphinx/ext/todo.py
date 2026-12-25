@@ -70,9 +70,29 @@ class TodoDomain(Domain):
     name = 'todo'
     label = 'todo'
 
+
+
+
+
+
+
+
     def merge_domaindata(self, docnames: Set[str], otherdata: dict[str, Any]) -> None:
         for docname in docnames:
             self.todos[docname] = otherdata['todos'][docname]
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 
 class TodoList(SphinxDirective):
@@ -85,7 +105,48 @@ class TodoList(SphinxDirective):
     option_spec: ClassVar[OptionSpec] = {}
 
 
+
+
+
+
+
 class TodoListProcessor:
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     def create_todo_reference(self, todo: todo_node, docname: str) -> nodes.paragraph:
         if self.config.todo_link_only:
             description = _('<<original entry>>')

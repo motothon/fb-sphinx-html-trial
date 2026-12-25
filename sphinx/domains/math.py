@@ -66,6 +66,26 @@ class MathDomain(Domain):
     def equations(self) -> dict[str, tuple[str, int]]:
         return self.data.setdefault('objects', {})  # labelid -> (docname, eqno)
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     def clear_doc(self, docname: str) -> None:
         for equation_id, (doc, _eqno) in list(self.equations.items()):
             if doc == docname:

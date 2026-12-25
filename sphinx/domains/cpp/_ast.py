@@ -3224,6 +3224,25 @@ class ASTDeclaratorParen(ASTDeclarator):
     def get_param_id(self, version: int) -> str:  # only the parameters (if any)
         return self.inner.get_param_id(version)
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
     def describe_signature(
         self, signode: TextElement, mode: str, env: BuildEnvironment, symbol: Symbol
     ) -> None:
@@ -4407,6 +4426,26 @@ class ASTTemplateDeclarationPrefix(ASTBase):
 
     def __hash__(self) -> int:
         return hash(self.templates)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
     def _stringify(self, transform: StringifyTransform) -> str:
         return ''.join(map(transform, self.templates))

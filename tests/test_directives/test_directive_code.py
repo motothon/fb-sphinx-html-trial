@@ -792,7 +792,11 @@ def test_literalinclude_errors(app: SphinxTestApp) -> None:
     assert doctree[-1].astext() == 'The next paragraph.'
 
 
-@pytest.mark.sphinx('dummy', testroot='directive-code', freshenv=True)
+@pytest.mark.sphinx(
+    'dummy',
+    testroot='directive-code',
+    srcdir='literalinclude-file-insertion-disabled',
+)
 def test_literalinclude_file_insertion_disabled(app: SphinxTestApp) -> None:
     app.env.settings['file_insertion_enabled'] = False
     app.build(filenames=[app.srcdir / 'linenos.rst'])

@@ -2248,3 +2248,21 @@ class DefinitionParser(BaseParser):
                 ]
                 msg = 'Error in cross-reference.'
                 raise self._make_multi_error(errs, msg) from e2
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

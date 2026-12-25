@@ -51,6 +51,13 @@ class ExternalLinksChecker(SphinxPostTransform):
 
     default_priority = 500
 
+
+
+
+
+
+
+
     def check_uri(self, refnode: nodes.reference) -> None:
         """If the URI in ``refnode`` has a replacement in ``extlinks``,
         emit a warning with a replacement suggestion.

@@ -92,6 +92,10 @@ class _ModuleProperties(_ItemProperties):
     file_path: Path | None
     all: Sequence[str] | None
 
+
+
+
+
     @property
     def object_name(self) -> str:
         return ''

@@ -98,6 +98,35 @@ def signature_from_ast(
         return Signature(params)
 
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 def update_annotations_using_type_comments(
     app: Sphinx, obj: Any, bound_method: bool
 ) -> None:
