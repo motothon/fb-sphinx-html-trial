@@ -16,11 +16,12 @@ from importlib.machinery import EXTENSION_SUFFIXES
 from importlib.util import decode_source, find_spec, module_from_spec, spec_from_loader
 from inspect import Parameter, Signature
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 from typing import TYPE_CHECKING, NewType, TypeVar
 from weakref import WeakSet
 
 from sphinx.errors import PycodeError
+from sphinx.ext.autodoc._directive_options import Options
 from sphinx.ext.autodoc._docstrings import _get_docstring_lines
 from sphinx.ext.autodoc._property_types import (
     _AssignStatementProperties,
@@ -772,7 +773,7 @@ def _make_class_props(
     obj_bases: tuple[str, ...] = ()
     if options.show_inheritance:
         obj_bases = _format_bases(
-            obj, full_name=full_name, config=config, events=events
+            obj, full_name=full_name, config=config, events=events, options=options
         )
 
     bases = safe_getattr(obj, '__bases__', None)
@@ -797,13 +798,24 @@ def _make_class_props(
 
 
 def _format_bases(
-    obj: Any, *, full_name: str, config: Config, events: EventManager
+    obj: Any,
+    *,
+    full_name: str,
+    config: Config,
+    events: EventManager,
+    options: _AutoDocumenterOptions,
 ) -> tuple[str, ...]:
     """Return the base classes of *obj* as reStructuredText."""
     # A subclass of generic types keeps its real bases in ``__orig_bases__``
     # refs: PEP-560 <https://peps.python.org/pep-0560/>
     bases = list(inspect.getorigbases(obj) or safe_getattr(obj, '__bases__', ()))
-    events.emit('autodoc-process-bases', full_name, obj, SimpleNamespace(), bases)
+    # Event handlers receive the options as given to the directive
+    directive_options = Options({
+        name.replace('_', '-'): value
+        for name, value in vars(options).items()
+        if not name.startswith('_')
+    })
+    events.emit('autodoc-process-bases', full_name, obj, directive_options, bases)
     mode = _get_render_mode(config.autodoc_typehints_format)
     return tuple(restify(cls, mode=mode) for cls in bases)
 

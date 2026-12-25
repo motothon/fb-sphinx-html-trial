@@ -82,6 +82,13 @@ def test_directive_option_overrides_flag_default(default: bool | None) -> None:
     assert process({'members': '+eat'}, {'members': default}) == {'members': ALL}
 
 
+@pytest.mark.parametrize('default', [None, True])
+def test_extend_exclude_members_flag_default(default: bool | None) -> None:
+    # nothing is excluded by default, in contrast to the other options
+    opts = process({'exclude-members': '+eat'}, {'exclude-members': default})
+    assert opts == {'exclude-members': {'eat'}}
+
+
 def test_extend_default_option() -> None:
     opts = process({'members': '+eat, slurp'}, {'members': 'boil'})
     assert opts == {'members': ['boil', 'eat', 'slurp']}

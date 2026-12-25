@@ -219,7 +219,7 @@ def _process_documenter_options(
             default = default_options[name]
             if isinstance(default, str):
                 value = f'{default},{value}'
-            elif default is None or default is True:
+            elif name != 'exclude-members' and (default is None or default is True):
                 # All members are included already
                 value = default
         merged[name] = value

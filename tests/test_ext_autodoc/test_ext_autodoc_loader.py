@@ -249,6 +249,19 @@ def test_process_bases_only_with_show_inheritance(app: SphinxTestApp) -> None:
 
 
 @pytest.mark.sphinx('html', testroot='ext-autodoc')
+def test_process_bases_receives_directive_options(app: SphinxTestApp) -> None:
+    received = []
+
+    def on_process_bases(app, name, obj, options, bases):  # type: ignore[no-untyped-def]
+        received.append((options.show_inheritance, options.members, options.no_value))
+
+    app.connect('autodoc-process-bases', on_process_bases)
+    options = {'show-inheritance': None, 'members': 'meth'}
+    do_autodoc(app, 'class', 'target.classes.Quux', options)
+    assert received == [(True, ['meth'], None)]
+
+
+@pytest.mark.sphinx('html', testroot='ext-autodoc')
 def test_signature_event_result(app: SphinxTestApp) -> None:
     app.connect('autodoc-process-signature', lambda *args: ('(spam)', 'eggs'))
     actual = do_autodoc(app, 'function', 'target.process_docstring.func')
