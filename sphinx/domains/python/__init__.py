@@ -13,7 +13,7 @@ from docutils.parsers.rst import directives
 
 from sphinx import addnodes
 from sphinx.domains import Domain, Index, IndexEntry, ObjType
-
+from sphinx.domains.python._annotations import _parse_annotation
 from sphinx.domains.python._object import PyObject
 from sphinx.locale import _, __
 from sphinx.roles import XRefRole
@@ -40,10 +40,10 @@ if TYPE_CHECKING:
 # re-export objects for backwards compatibility
 # See: https://github.com/sphinx-doc/sphinx/issues/12295
 
-from sphinx.domains.python._annotations import type_to_xref
-
-
-
+from sphinx.domains.python._annotations import (  # NoQA: F401
+    _parse_arglist,
+    type_to_xref,
+)
 from sphinx.domains.python._object import (  # NoQA: F401
     PyField,
     PyGroupedField,

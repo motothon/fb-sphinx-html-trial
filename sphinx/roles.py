@@ -367,21 +367,20 @@ class RFC(ReferenceRole):
             return base_url + self.inliner.rfc_url % int(ret[0])
 
 
+def _format_rfc_target(target: str, /) -> str:
+    """Convert an RFC number with an optional anchor to a human-friendly title.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    Known anchors (e.g. ``123#section-2.5.3``) are formatted nicely,
+    everything else is left alone.
+    """
+    number, _sep, anchor = target.partition('#')
+    if anchor:
+        first, _sep, remaining = anchor.partition('-')
+        if first in {'appendix', 'page', 'section'}:
+            if remaining:
+                return f'RFC {number} {first.title()} {remaining}'
+            return f'RFC {number} {first.title()}'
+    return f'RFC {target}'
 
 
 class GUILabel(SphinxRole):

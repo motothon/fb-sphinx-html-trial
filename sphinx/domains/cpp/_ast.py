@@ -3224,24 +3224,21 @@ class ASTDeclaratorParen(ASTDeclarator):
     def get_param_id(self, version: int) -> str:  # only the parameters (if any)
         return self.inner.get_param_id(version)
 
+    def get_ptr_suffix_id(self, version: int) -> str:
+        if version == 1:
+            raise NoOldIdError
+        return self.inner.get_ptr_suffix_id(version) + self.next.get_ptr_suffix_id(
+            version
+        )
 
+    def get_type_id(self, version: int, returnTypeId: str) -> str:
+        assert version >= 2
+        # ReturnType (inner)next, so 'inner' returns everything outside
+        next_id = self.next.get_type_id(version, returnTypeId)
+        return self.inner.get_type_id(version, returnTypeId=next_id)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def is_function_type(self) -> bool:
+        return self.inner.is_function_type()
 
     def describe_signature(
         self, signode: TextElement, mode: str, env: BuildEnvironment, symbol: Symbol
@@ -4427,25 +4424,25 @@ class ASTTemplateDeclarationPrefix(ASTBase):
     def __hash__(self) -> int:
         return hash(self.templates)
 
+    def get_requires_clause_in_last(self) -> ASTRequiresClause | None:
+        if self.templates is None:
+            return None
+        last_list = self.templates[-1]
+        if not isinstance(last_list, ASTTemplateParams):
+            return None
+        return last_list.requiresClause  # which may be None
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def get_id_except_requires_clause_in_last(self, version: int) -> str:
+        assert version >= 2
+        # This is not part of the normal name mangling in C++.
+        res = []
+        last_index = len(self.templates) - 1
+        for i, t in enumerate(self.templates):
+            if isinstance(t, ASTTemplateParams):
+                res.append(t.get_id(version, excludeRequires=(i == last_index)))
+            else:
+                res.append(t.get_id(version))
+        return ''.join(res)
 
     def _stringify(self, transform: StringifyTransform) -> str:
         return ''.join(map(transform, self.templates))

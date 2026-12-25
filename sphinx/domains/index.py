@@ -12,7 +12,7 @@ from sphinx.domains import Domain
 from sphinx.util import logging
 from sphinx.util.docutils import ReferenceRole, SphinxDirective
 from sphinx.util.index_entries import split_index_msg
-
+from sphinx.util.nodes import process_index_entry
 
 if TYPE_CHECKING:
     from collections.abc import Set
@@ -95,26 +95,24 @@ class IndexDirective(SphinxDirective):
 
 
 class IndexRole(ReferenceRole):
-    pass
+    def run(self) -> tuple[list[Node], list[system_message]]:
+        target_id = 'index-%s' % self.env.new_serialno('index')
+        if self.has_explicit_title:
+            # if an explicit target is given, process it as a full entry
+            title = self.title
+            entries = process_index_entry(self.target, target_id)
+        elif self.target.startswith('!'):
+            # otherwise we just create a single (main) entry
+            title = self.title[1:]
+            entries = [('single', self.target[1:], target_id, 'main', None)]
+        else:
+            title = self.title
+            entries = [('single', self.target, target_id, '', None)]
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        index = addnodes.index(entries=entries)
+        self.set_source_info(index)
+        target = nodes.target('', '', ids=[target_id])
+        return [index, target, nodes.Text(title)], []
 
 
 def setup(app: Sphinx) -> ExtensionMetadata:

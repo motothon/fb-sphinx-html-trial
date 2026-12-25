@@ -1913,16 +1913,16 @@ class ASTDeclaration(ASTBaseBase):
         else:
             return id_
 
+    def get_newest_id(self) -> str:
+        if self._newest_id_cache is None:
+            self._newest_id_cache = self.get_id(_max_id, True)
+        return self._newest_id_cache
 
-
-
-
-
-
-
-
-
-
+    def _stringify(self, transform: StringifyTransform) -> str:
+        res = transform(self.declaration)
+        if self.semicolon:
+            res += ';'
+        return res
 
     def describe_signature(
         self,

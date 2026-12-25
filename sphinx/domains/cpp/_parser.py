@@ -2249,20 +2249,21 @@ class DefinitionParser(BaseParser):
                 msg = 'Error in cross-reference.'
                 raise self._make_multi_error(errs, msg) from e2
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def parse_expression(self) -> ASTExpression | ASTType:
+        pos = self.pos
+        try:
+            expr = self._parse_expression()
+            self.skip_ws()
+            self.assert_end()
+            return expr
+        except DefinitionError as ex_expr:
+            self.pos = pos
+            try:
+                typ = self._parse_type(False)
+                self.skip_ws()
+                self.assert_end()
+                return typ
+            except DefinitionError as ex_type:
+                header = 'Error when parsing (type) expression.'
+                errs = [(ex_expr, 'If expression'), (ex_type, 'If type')]
+                raise self._make_multi_error(errs, header) from ex_type
