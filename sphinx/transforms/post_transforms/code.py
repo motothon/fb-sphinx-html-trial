@@ -71,19 +71,19 @@ class HighlightLanguageVisitor(nodes.NodeVisitor):
     def depart_start_of_file(self, node: Node) -> None:
         self.settings.pop()
 
+    def visit_highlightlang(self, node: addnodes.highlightlang) -> None:
+        self.settings[-1] = HighlightSetting(
+            node['lang'], node['force'], node['linenothreshold']
+        )
 
-
-
-
-
-
-
-
-
-
-
-
-
+    def visit_literal_block(self, node: nodes.literal_block) -> None:
+        setting = self.settings[-1]
+        if 'language' not in node:
+            node['language'] = setting.language
+            node['force'] = node.get('force', False) or setting.force
+        if 'linenos' not in node:
+            line_count = len(node.astext().splitlines())
+            node['linenos'] = line_count > setting.lineno_threshold
 
 
 class TrimDoctestFlagsTransform(SphinxTransform):
@@ -112,24 +112,24 @@ class TrimDoctestFlagsTransform(SphinxTransform):
         node.rawsource = source
         node[:] = [nodes.Text(source)]
 
+    @staticmethod
+    def is_pyconsole(node: nodes.literal_block) -> bool:
+        if node.rawsource != node.astext():
+            return False  # skip parsed-literal node
 
+        language = node.get('language')
+        if language in {'pycon', 'pycon3'}:
+            return True
+        elif language in {'py', 'python', 'py3', 'python3', 'default'}:
+            return node.rawsource.startswith('>>>')
+        elif language == 'guess':
+            try:
+                lexer = guess_lexer(node.rawsource)
+                return isinstance(lexer, PythonConsoleLexer)
+            except Exception:
+                pass
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        return False
 
 
 def setup(app: Sphinx) -> ExtensionMetadata:

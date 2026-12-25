@@ -11,7 +11,7 @@ from sphinx import addnodes
 from sphinx.locale import _, admonitionlabels
 from sphinx.util import logging
 from sphinx.util.docutils import SphinxTranslator
-
+from sphinx.util.i18n import format_date
 from sphinx.util.nodes import NodeMatcher
 
 if TYPE_CHECKING:

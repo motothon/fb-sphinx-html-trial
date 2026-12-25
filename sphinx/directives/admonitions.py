@@ -35,9 +35,11 @@ class SphinxAdmonition(BaseAdmonition, SphinxDirective):
     node_class: type[nodes.Admonition] = nodes.admonition
     """Subclasses must set this to the appropriate admonition node class."""
 
-
-
-
+    def run(self) -> list[Node]:
+        (admonition_node,) = super().run()
+        if 'collapsible' in self.options:
+            admonition_node['collapsible'] = self.options['collapsible']  # type: ignore[index]
+        return [admonition_node]
 
 
 class Admonition(SphinxAdmonition):

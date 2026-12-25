@@ -1527,69 +1527,62 @@ class Sphinx:
                 filename, priority=priority, **kwargs
             )
 
+    def add_css_file(self, filename: str, priority: int = 500, **kwargs: Any) -> None:
+        """Register a stylesheet to include in the HTML output.
 
+        :param filename: The name of a CSS file that the default HTML
+                         template will include. It must be relative to the HTML
+                         static path, or a full URI with scheme.
+        :param priority: Files are included in ascending order of priority. If
+                         multiple CSS files have the same priority,
+                         those files will be included in order of registration.
+                         See list of "priority range for CSS files" below.
+        :param kwargs: Extra keyword arguments are included as attributes of the
+                       ``<link>`` tag.
 
+        Example::
 
+            app.add_css_file('custom.css')
+            # => <link rel="stylesheet" href="_static/custom.css" type="text/css" />
 
+            app.add_css_file('print.css', media='print')
+            # => <link rel="stylesheet" href="_static/print.css"
+            #          type="text/css" media="print" />
 
+            app.add_css_file('fancy.css', rel='alternate stylesheet', title='fancy')
+            # => <link rel="alternate stylesheet" href="_static/fancy.css"
+            #          type="text/css" title="fancy" />
 
+        .. list-table:: priority range for CSS files
+           :widths: 20,80
 
+           * - Priority
+             - Main purpose in Sphinx
+           * - 200
+             - default priority for built-in CSS files
+           * - 500
+             - default priority for extensions
+           * - 800
+             - default priority for :confval:`html_css_files`
 
+        A CSS file can be added to the specific HTML page when an extension calls
+        this method on :event:`html-page-context` event.
 
+        .. versionadded:: 1.0
 
+        .. versionchanged:: 1.8
+           Renamed from ``app.add_stylesheet()``.
+           And it allows keyword arguments as attributes of link tag.
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        .. versionchanged:: 3.5
+           Take priority argument.  Allow to add a CSS file to the specific page.
+        """
+        logger.debug('[app] adding stylesheet: %r', filename)
+        self.registry.add_css_files(filename, priority=priority, **kwargs)
+        with contextlib.suppress(AttributeError):
+            self.builder.add_css_file(  # type: ignore[attr-defined]
+                filename, priority=priority, **kwargs
+            )
 
     def add_latex_package(
         self, packagename: str, options: str | None = None, after_hyperref: bool = False
@@ -1774,43 +1767,44 @@ class Sphinx:
 
     # ---- other methods -------------------------------------------------
 
+    def is_parallel_allowed(self, typ: str) -> bool:
+        """Check whether parallel processing is allowed or not.
 
+        :param typ: A type of processing; ``'read'`` or ``'write'``.
+        """
+        if typ == 'read':
+            attrname = 'parallel_read_safe'
+            message_not_declared = __(
+                'the %s extension does not declare if it is safe '
+                "for parallel reading, assuming it isn't - please "
+                'ask the extension author to check and make it '
+                'explicit'
+            )
+            message_not_safe = __('the %s extension is not safe for parallel reading')
+        elif typ == 'write':
+            attrname = 'parallel_write_safe'
+            message_not_declared = __(
+                'the %s extension does not declare if it is safe '
+                "for parallel writing, assuming it isn't - please "
+                'ask the extension author to check and make it '
+                'explicit'
+            )
+            message_not_safe = __('the %s extension is not safe for parallel writing')
+        else:
+            raise ValueError('parallel type %s is not supported' % typ)
 
+        for ext in self.extensions.values():
+            allowed = getattr(ext, attrname, None)
+            if allowed is None:
+                logger.warning(message_not_declared, ext.name)
+                logger.warning(__('doing serial %s'), typ)
+                return False
+            elif not allowed:
+                logger.warning(message_not_safe, ext.name)
+                logger.warning(__('doing serial %s'), typ)
+                return False
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        return True
 
     def set_html_assets_policy(self, policy: Literal['always', 'per_page']) -> None:
         """Set the policy to include assets in HTML pages.

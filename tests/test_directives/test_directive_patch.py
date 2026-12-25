@@ -131,3 +131,63 @@ def test_math_directive(app: SphinxTestApp) -> None:
         label='index:0',
         number=3,
     )
+
+
+@pytest.mark.sphinx('html', testroot='_blank')
+def test_math_directive_without_label(app: SphinxTestApp) -> None:
+    # no target and no number are needed
+    text = '.. math::\n   :no-wrap:\n\n   E = mc^2\n'
+    doctree = restructuredtext.parse(app, text)
+    assert_node(doctree, [nodes.document, nodes.math_block, 'E = mc^2'])
+    assert_node(doctree[0], label=None, number=None, ids=[], nowrap=True)
+
+
+@pytest.mark.sphinx('html', testroot='_blank')
+def test_rubric_directive(app: SphinxTestApp) -> None:
+    text = """\
+.. rubric:: The *title*
+   :class: extra
+   :name: my-rubric
+   :heading-level: 3
+"""
+    doctree = restructuredtext.parse(app, text)
+    assert_node(
+        doctree, [nodes.document, nodes.rubric, ('The ', [nodes.emphasis, 'title'])]
+    )
+    # the writers compare the level to integers
+    rubric = next(doctree.findall(nodes.rubric))
+    assert_node(rubric, classes=['extra'], names=['my-rubric'], ids=['my-rubric'])
+    assert rubric['heading-level'] == 3
+
+    doctree = restructuredtext.parse(app, '.. rubric:: Title\n')
+    assert 'heading-level' not in next(doctree.findall(nodes.rubric))
+
+    # problems in the title are reported
+    restructuredtext.parse(app, '.. rubric:: *Title\n')
+    assert 'Inline emphasis start-string without' in app.warning.getvalue()
+
+
+@pytest.mark.sphinx('html', testroot='_blank')
+def test_collapsible_admonition(app: SphinxTestApp) -> None:
+    text = """\
+.. note:: plain
+
+.. note::
+   :collapsible:
+   :class: extra
+
+   default
+
+.. admonition:: Title
+   :collapsible: closed
+   :name: my-note
+
+   closed
+"""
+    doctree = restructuredtext.parse(app, text)
+    plain, default = doctree.findall(nodes.note)
+    (closed,) = doctree.findall(nodes.admonition)
+    assert 'collapsible' not in plain
+    assert_node(default, nodes.note, collapsible='open', classes=['extra'])
+    assert_node(closed, nodes.admonition, collapsible='closed', names=['my-note'])
+    assert closed['classes'] == ['admonition-title']

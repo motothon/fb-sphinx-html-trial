@@ -12,6 +12,7 @@ from pygments.lexer import RegexLexer
 from pygments.token import Name, Text
 
 from sphinx.highlighting import PygmentsBridge
+from sphinx.util import texescape
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -87,13 +88,18 @@ def test_set_formatter() -> None:
 
 @mock.patch('sphinx.highlighting.logger')
 def test_default_highlight(logger: mock.Mock) -> None:
+    if tuple(map(int, pygments.__version__.split('.')[:2])) >= (2, 21):
+        quot = '"'
+    else:
+        quot = '&quot;'
+
     bridge = PygmentsBridge('html')
 
     # default: highlights as python3
     ret = bridge.highlight_block('print "Hello sphinx world"', 'default')
     assert ret == (
         '<div class="highlight"><pre><span></span><span class="nb">print</span> '
-        '<span class="s2">&quot;Hello sphinx world&quot;</span>\n</pre></div>\n'
+        f'<span class="s2">{quot}Hello sphinx world{quot}</span>\n</pre></div>\n'
     )
 
     # default: fallbacks to none if highlighting failed
@@ -107,7 +113,7 @@ def test_default_highlight(logger: mock.Mock) -> None:
     assert ret == (
         '<div class="highlight"><pre><span></span><span class="nb">print</span>'
         '<span class="p">(</span>'
-        '<span class="s2">&quot;Hello sphinx world&quot;</span>'
+        f'<span class="s2">{quot}Hello sphinx world{quot}</span>'
         '<span class="p">)</span>\n</pre></div>\n'
     )
 
@@ -116,7 +122,7 @@ def test_default_highlight(logger: mock.Mock) -> None:
     assert ret == (
         '<div class="highlight"><pre><span></span><span class="nb">print</span>'
         '<span class="p">(</span>'
-        '<span class="s2">&quot;Hello sphinx world&quot;</span>'
+        f'<span class="s2">{quot}Hello sphinx world{quot}</span>'
         '<span class="p">)</span>\n</pre></div>\n'
     )
 
@@ -131,4 +137,50 @@ def test_default_highlight(logger: mock.Mock) -> None:
         type='misc',
         subtype='highlighting_failure',
         location=None,
+    )
+
+
+@mock.patch('sphinx.highlighting.logger')
+def test_highlight_failure_default_is_silent(logger: mock.Mock) -> None:
+    bridge = PygmentsBridge('html')
+    bridge.highlight_block('reST ``like`` text', 'default')
+    logger.warning.assert_not_called()
+
+
+@mock.patch('sphinx.highlighting.logger')
+def test_highlight_failure_retries_in_relaxed_mode(logger: mock.Mock) -> None:
+    bridge = PygmentsBridge('html')
+    ret = bridge.highlight_block('x = `1`', 'python', location='index')
+    # valid tokens are still highlighted with the requested lexer
+    assert '<span class="mi">1</span>' in ret
+    assert '<span class="err">`</span>' in ret
+    logger.warning.assert_called_once()
+    assert logger.warning.call_args.kwargs['location'] == 'index'
+
+    # force: the same output, without the warning
+    logger.reset_mock()
+    assert bridge.highlight_block('x = `1`', 'python', force=True) == ret
+    logger.warning.assert_not_called()
+
+
+def test_highlight_block_formatter_options() -> None:
+    bridge = PygmentsBridge('html')
+    ret = bridge.highlight_block('a\nb\n', 'none', linenos='inline', linenostart=9)
+    assert '<span class="linenos"> 9</span>a' in ret
+    assert '<span class="linenos">10</span>b' in ret
+
+
+@pytest.mark.parametrize(
+    ('latex_engine', 'expected'),
+    [('pdflatex', r'\(\sp{\text{2}}\)'), ('lualatex', '²')],
+)
+def test_highlight_block_latex_escape(latex_engine: str, expected: str) -> None:
+    # characters unsupported by the LaTeX engine are escaped after highlighting
+    texescape.init()
+    bridge = PygmentsBridge('latex', latex_engine=latex_engine)
+    ret = bridge.highlight_block('x²', 'none')
+    assert ret == (
+        '\\begin{Verbatim}[commandchars=\\\\\\{\\}]\n'
+        f'x{expected}\n'
+        '\\end{Verbatim}\n'
     )

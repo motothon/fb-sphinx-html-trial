@@ -16,7 +16,7 @@ from sphinx.domains.std import StandardDomain
 from sphinx.locale import _, __
 from sphinx.util import docname_join, logging, url_re
 from sphinx.util.docutils import SphinxDirective
-from sphinx.util.matching import Matcher
+from sphinx.util.matching import Matcher, patfilter
 from sphinx.util.nodes import explicit_title_re
 
 if TYPE_CHECKING:
@@ -86,100 +86,104 @@ class TocTree(SphinxDirective):
         self.add_name(wrappernode)
         return [wrappernode]
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+    def parse_content(self, toctree: addnodes.toctree) -> None:
+        """Populate ``toctree['entries']`` and ``toctree['includefiles']``
+        from the content of the directive.
+        """
+        found_docs = self.env.found_docs
+        generated_docnames = frozenset(StandardDomain._virtual_doc_names)
+        suffixes = self.config.source_suffix
+        current_docname = self.env.current_document.docname
+        glob = toctree['glob']
+        excluded = Matcher(self.config.exclude_patterns)
+
+        # documents which are not included yet
+        remaining_docnames = (found_docs | generated_docnames) - {current_docname}
+
+        entries: list[tuple[str | None, str]] = toctree['entries']
+        includefiles: list[str] = toctree['includefiles']
+
+        for entry in self.content:
+            if not entry:
+                continue
+
+            # look for explicit titles ("Some Title <document>")
+            explicit = explicit_title_re.match(entry)
+
+            if (
+                glob
+                and glob_re.match(entry)
+                and not explicit
+                and not url_re.match(entry)
+            ):
+                pattern = docname_join(current_docname, entry)
+                # don't include generated documents in globs
+                docnames = sorted(patfilter(remaining_docnames & found_docs, pattern))
+                if not docnames:
+                    logger.warning(
+                        __("toctree glob pattern %r didn't match any documents"),
+                        entry,
+                        location=toctree,
+                        type='toc',
+                        subtype='empty_glob',
+                    )
+                for docname in docnames:
+                    remaining_docnames.remove(docname)  # don't include it again
+                    entries.append((None, docname))
+                    includefiles.append(docname)
+                continue
+
+            title: str | None
+            if explicit:
+                title, ref = explicit.group(1), explicit.group(2)
+            else:
+                title, ref = None, entry
+
+            if url_re.match(ref) or ref == 'self':
+                entries.append((title, ref))
+                continue
+
+            # remove suffixes (backwards compatibility)
+            for suffix in suffixes:
+                if ref.endswith(suffix):
+                    ref = ref.removesuffix(suffix)
+                    break
+            # absolutise document names
+            docname = docname_join(current_docname, ref)
+
+            if docname not in found_docs and docname not in generated_docnames:
+                if excluded(str(self.env.doc2path(docname, base=False))):
+                    msg = __('toctree contains reference to excluded document %r')
+                    subtype = 'excluded'
+                else:
+                    msg = __('toctree contains reference to nonexisting document %r')
+                    subtype = 'not_readable'
+                logger.warning(
+                    msg, docname, location=toctree, type='toc', subtype=subtype
+                )
+                self.env.note_reread()
+                continue
+
+            if docname in remaining_docnames:
+                remaining_docnames.remove(docname)
+            elif docname != current_docname:
+                logger.warning(
+                    __('duplicated entry found in toctree: %s'),
+                    docname,
+                    location=toctree,
+                    type='toc',
+                    subtype='duplicate_entry',
+                )
+
+            entries.append((title, docname))
+            if docname in found_docs:
+                # generated documents have no source file to be included
+                includefiles.append(docname)
+
+        # entries contains all entries (self references, external links etc.)
+        if 'reversed' in self.options:
+            entries.reverse()
+            includefiles.reverse()
 
 
 class Author(SphinxDirective):
@@ -373,48 +377,36 @@ class Include(BaseInclude, SphinxDirective):
     "correctly", i.e. relative to source directory.
     """
 
+    def run(self) -> Sequence[Node]:
+        if self.arguments[0].startswith('<') and self.arguments[0].endswith('>'):
+            # docutils "standard" includes, do not do path processing
+            return super().run()
 
+        _rel_filename, filename = self.env.relfn2path(self.arguments[0])
+        self.arguments[0] = filename
+        self.env.note_included(filename)
 
+        # docutils passes the included text to ``state_machine.insert_input()``.
+        # Shadow the method on this instance while the file is being included,
+        # to let the 'include-read' event see (and change) the text.
+        self.state_machine.insert_input = self._insert_input
+        try:
+            return super().run()
+        finally:
+            del self.state_machine.insert_input
 
+    def _insert_input(self, include_lines: list[str], source: str) -> None:
+        # The last two lines are the end marker added by docutils, which is needed
+        # to detect circular inclusions. They are not a part of the file.
+        text_lines, marker_lines = include_lines[:-2], include_lines[-2:]
 
+        path = Path(relpath(Path(source).resolve(), start=self.env.srcdir))
+        docname = self.env.current_document.docname
+        content = ['\n'.join(text_lines)]
+        self.env.events.emit('include-read', path, docname, content)
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+        new_lines = content[0].splitlines() + marker_lines
+        StateMachine.insert_input(self.state_machine, new_lines, source)
 
 
 def setup(app: Sphinx) -> ExtensionMetadata:

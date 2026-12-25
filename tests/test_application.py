@@ -14,6 +14,7 @@ from docutils import nodes
 
 import sphinx.application
 from sphinx._cli.util.errors import strip_escape_sequences
+from sphinx.builders.html import StandaloneHTMLBuilder
 from sphinx.errors import ExtensionError
 from sphinx.testing.util import SphinxTestApp
 from sphinx.util import logging
@@ -176,3 +177,43 @@ def test_build_specific(app: SphinxTestApp) -> None:
         method='specific',
         summary='3 source files given on command line',
     )
+
+
+@pytest.mark.sphinx('html', testroot='root')
+def test_add_css_file(app: SphinxTestApp) -> None:
+    app.add_css_file('early.css', priority=100, media='print')
+    app.add_css_file('normal.css')
+
+    # the registry keeps the raw filename and all attributes
+    assert app.registry.css_files[-2:] == [
+        ('early.css', {'priority': 100, 'media': 'print'}),
+        ('normal.css', {'priority': 500}),
+    ]
+
+    # the current builder is updated immediately
+    assert isinstance(app.builder, StandaloneHTMLBuilder)
+    early, normal = app.builder._css_files[-2:]
+    assert (early.filename, early.priority) == ('_static/early.css', 100)
+    assert early.attributes['media'] == 'print'
+    assert (normal.filename, normal.priority) == ('_static/normal.css', 500)
+
+
+@pytest.mark.sphinx('dummy', testroot='root')
+def test_add_css_file_unsupported_builder(app: SphinxTestApp) -> None:
+    assert not hasattr(app.builder, 'add_css_file')
+    app.add_css_file('custom.css')
+    assert app.registry.css_files[-1] == ('custom.css', {'priority': 500})
+
+
+@pytest.mark.sphinx('html', testroot='extensions')
+def test_is_parallel_allowed_messages(app: SphinxTestApp) -> None:
+    logging.setup(app, app.status, app.warning)
+
+    app.setup_extension('write_serial')
+    assert app.is_parallel_allowed('write') is False
+    warnings = strip_escape_sequences(app.warning.getvalue())
+    assert 'the write_serial extension is not safe for parallel writing' in warnings
+    assert 'WARNING: doing serial write' in warnings
+
+    with pytest.raises(ValueError, match='parallel type build is not supported'):
+        app.is_parallel_allowed('build')
